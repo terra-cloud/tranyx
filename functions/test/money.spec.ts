@@ -5,6 +5,7 @@ import { getFirestore } from 'firebase-admin/firestore';
 import type { MoneyDeps } from '../src/money';
 import { subscribeWithBalance } from '../src/subscribe';
 import { bookingAction, bookingPartyStatus, bookingRequest, listingFee, rentalExtension } from '../src/booking';
+import { submitRentalRating } from '../src/ratings';
 import { jobAction } from '../src/jobs';
 import { optimizedBase, promoDiscount, propertyFinancials } from '../src/pricing';
 
@@ -412,5 +413,26 @@ describe('jobs', () => {
     expect((await db.doc(`jobs/${open.jobId}`).get()).exists).toBe(false);
     const busy = await hired();
     expect((await err(jobAction(deps(), as('employer'), { idempotencyKey: key(), action: 'delete', jobId: busy })))?.code).toBe('failed-precondition');
+  });
+});
+
+describe('rental rating', () => {
+  it('averages the counterparty on the server and does not double count', async () => {
+    await db.doc('users/host').set({ rating: 4, ratingCount: 1, hostRating: 4, hostRatingCount: 1 });
+    await db.doc('rental_history/rh_1').set({ hostId: 'host', renteeId: 'renter', status: 'Completed' });
+    const first = await submitRentalRating(deps(), as('renter'), { rentalId: 'rh_1', role: 'host', stars: 2, targetUid: 'host' });
+    expect(first.alreadyRated).toBe(false);
+    expect(first.hostRating).toBe(3);
+    expect(first.hostRatingCount).toBe(2);
+    expect(first.rating).toBe(3);
+    expect(first.ratingCount).toBe(2);
+    expect((await db.doc('users/host').get()).get('hostRating')).toBe(3);
+    expect((await db.doc('public_profiles/host').get()).get('ratingCount')).toBe(2);
+    expect((await db.doc('rental_history/rh_1').get()).get('hostRatedBy_renter')).toBe(true);
+    const again = await submitRentalRating(deps(), as('renter'), { rentalId: 'rh_1', role: 'host', stars: 5 });
+    expect(again.alreadyRated).toBe(true);
+    expect((await db.doc('users/host').get()).get('hostRatingCount')).toBe(2);
+    expect((await err(submitRentalRating(deps(), as('host'), { rentalId: 'rh_1', role: 'host', stars: 5 })))?.code).toBe('permission-denied');
+    expect((await err(submitRentalRating(deps(), as('other'), { rentalId: 'rh_1', role: 'renter', stars: 5 })))?.code).toBe('permission-denied');
   });
 });

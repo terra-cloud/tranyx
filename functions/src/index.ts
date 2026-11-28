@@ -17,6 +17,7 @@ import { uploadImage } from './image_upload';
 import { runGeminiAssist } from './gemini';
 import { subscribeWithBalance as runSubscribe } from './subscribe';
 import { bookingAction as runBookingAction, bookingPartyStatus as runBookingPartyStatus, bookingRequest as runBookingRequest, listingFee as runListingFee, rentalExtension as runRentalExtension } from './booking';
+import { submitRentalRating as runSubmitRentalRating } from './ratings';
 import { jobAction as runJobAction } from './jobs';
 import { staffClaimsOnly, staffOps as runStaffOps } from './staff_ops';
 import { syncStaffAccess as runSyncStaffAccess } from './staff_access';
@@ -265,6 +266,9 @@ export const rentalExtension = onCall(moneyOpts, (req) => moneyGuard('rentalExte
 
 /** Host listing fee charge / refund (listingFeeRate is 0 today). */
 export const listingFee = onCall(moneyOpts, (req) => moneyGuard('listingFee', () => runListingFee(moneyDeps(), caller(req), req.data)));
+
+/** Completed rental rating. Writes the counterparty average with the Admin SDK. */
+export const submitRentalRating = onCall(moneyOpts, (req) => moneyGuard('submitRentalRating', () => runSubmitRentalRating(moneyDeps(), caller(req), req.data)));
 
 /** Gig money: create | accept | complete | cancel | reclaim | delete | releaseHoldbacks. */
 export const jobAction = onCall(moneyOpts, (req) => moneyGuard('jobAction', () => runJobAction(moneyDeps(), caller(req), req.data)));
