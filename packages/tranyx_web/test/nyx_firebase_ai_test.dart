@@ -132,7 +132,7 @@ void main() {
       appCheck: (_, _) async => 'app-check-token',
     );
     expect(calls, 1);
-    expect(answer, TranyxFirebaseAi.unavailable);
+    expect(answer, 'Nyx AI is under maintenance, check back soon');
     expect(logs.single, contains('status=404'));
     expect(logs.single, contains('non-json body'));
     expect(logs.single, isNot(contains('<html>')));
