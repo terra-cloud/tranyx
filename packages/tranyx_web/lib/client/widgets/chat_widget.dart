@@ -5,6 +5,7 @@ import 'package:jaspr/jaspr.dart';
 import 'package:shared/shared.dart';
 import '../tranyx_app.dart';
 import '../../components/ui_helpers.dart';
+import '../../nyx_maintenance.dart';
 import '../../services/tranyx_firebase_ai.dart';
 import '../../services/web_interop.dart';
 
@@ -40,6 +41,7 @@ class _ChatWidgetState extends State<ChatWidget> {
   }
 
   Future<void> _suggestReply(TranyxAppState s, String uid) async {
+    if (nyxMaintenance) return;
     Map<String, dynamic>? incoming;
     for (final msg in s.chatMessages.reversed) {
       final sender = msg['senderId'] as String? ?? '';
@@ -451,7 +453,7 @@ class _ChatWidgetState extends State<ChatWidget> {
                             },
                     ),
 
-                    if (!s.isChatLocked && !MessageViolationTracker.isMessagingLocked(uid))
+                    if (!nyxMaintenance && !s.isChatLocked && !MessageViolationTracker.isMessagingLocked(uid))
                       button(
                         classes:
                             'p-2.5 rounded-xl ${isDark ? "bg-zinc-800 text-zinc-300 hover:text-emerald-400" : "bg-zinc-100 text-zinc-600 hover:text-emerald-600"} transition-colors',

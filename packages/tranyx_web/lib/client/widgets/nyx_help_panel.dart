@@ -1,6 +1,8 @@
 import 'package:jaspr/dom.dart';
 import 'package:jaspr/jaspr.dart';
 
+import '../../components/ui_helpers.dart';
+import '../../nyx_maintenance.dart';
 import '../../services/tranyx_firebase_ai.dart';
 import '../../services/web_interop.dart';
 
@@ -21,6 +23,7 @@ class _NyxHelpPanelState extends State<NyxHelpPanel> {
   ];
 
   Future<void> _send() async {
+    if (nyxMaintenance) return;
     final text = _draft.trim();
     if (text.isEmpty || _busy) return;
     setState(() {
@@ -50,7 +53,7 @@ class _NyxHelpPanelState extends State<NyxHelpPanel> {
       if (_open)
         div(
           classes:
-              'w-[min(100vw-2rem,22rem)] h-[26rem] flex flex-col rounded-2xl border border-zinc-800 bg-zinc-950 text-zinc-100 shadow-2xl overflow-hidden',
+              'w-[min(100vw-2rem,22rem)] max-w-full ${nyxMaintenance ? "min-h-[16rem]" : "h-[26rem]"} flex flex-col rounded-2xl border border-zinc-800 bg-zinc-950 text-zinc-100 shadow-2xl overflow-hidden',
           [
             div(classes: 'px-4 py-3 border-b border-zinc-800 flex items-center justify-between', [
               div([
@@ -63,45 +66,78 @@ class _NyxHelpPanelState extends State<NyxHelpPanel> {
                 [.text('Close')],
               ),
             ]),
-            div(classes: 'flex-1 overflow-y-auto px-3 py-3 space-y-2', [
-              for (final turn in _turns)
-                div(
-                  classes: turn.user
-                      ? 'ml-8 rounded-xl bg-emerald-500/15 border border-emerald-500/20 px-3 py-2 text-sm'
-                      : 'mr-8 rounded-xl bg-zinc-900 border border-zinc-800 px-3 py-2 text-sm text-zinc-200',
-                  [.text(turn.text)],
+            if (nyxMaintenance)
+              const NyxMaintenanceNotice()
+            else ...[
+              div(classes: 'flex-1 overflow-y-auto px-3 py-3 space-y-2', [
+                for (final turn in _turns)
+                  div(
+                    classes: turn.user
+                        ? 'ml-8 rounded-xl bg-emerald-500/15 border border-emerald-500/20 px-3 py-2 text-sm'
+                        : 'mr-8 rounded-xl bg-zinc-900 border border-zinc-800 px-3 py-2 text-sm text-zinc-200',
+                    [.text(turn.text)],
+                  ),
+                if (_busy) p(classes: 'text-xs text-zinc-500', [.text('Nyx is typing…')]),
+              ]),
+              div(classes: 'p-3 border-t border-zinc-800 flex gap-2', [
+                input(
+                  type: InputType.text,
+                  classes:
+                      'flex-1 min-w-0 rounded-xl bg-zinc-900 border border-zinc-800 px-3 py-2 text-sm outline-none focus:border-emerald-500',
+                  attributes: {
+                    'placeholder': 'Ask about gigs, rentals, or your wallet',
+                    'value': _draft,
+                    'autocomplete': 'off',
+                  },
+                  events: {
+                    'input': (e) => setState(() => _draft = getInputValue(e.target)),
+                  },
                 ),
-              if (_busy) p(classes: 'text-xs text-zinc-500', [.text('Nyx is typing…')]),
-            ]),
-            div(classes: 'p-3 border-t border-zinc-800 flex gap-2', [
-              input(
-                type: InputType.text,
-                classes:
-                    'flex-1 rounded-xl bg-zinc-900 border border-zinc-800 px-3 py-2 text-sm outline-none focus:border-emerald-500',
-                attributes: {
-                  'placeholder': 'Ask about gigs, rentals, or your wallet',
-                  'value': _draft,
-                  'autocomplete': 'off',
-                },
-                events: {
-                  'input': (e) => setState(() => _draft = getInputValue(e.target)),
-                },
-              ),
-              button(
-                classes: 'rounded-xl bg-emerald-500 text-zinc-950 text-sm font-bold px-3 disabled:opacity-40',
-                events: {'click': (_) => _send()},
-                [.text('Send')],
-              ),
-            ]),
+                button(
+                  classes: 'rounded-xl bg-emerald-500 text-zinc-950 text-sm font-bold px-3 disabled:opacity-40',
+                  events: {'click': (_) => _send()},
+                  [.text('Send')],
+                ),
+              ]),
+            ],
           ],
         ),
       button(
         classes:
-            'h-12 px-4 rounded-full bg-emerald-500 text-zinc-950 text-sm font-bold shadow-lg hover:bg-emerald-400',
-        attributes: {'aria-label': _open ? 'Close Nyx help' : 'Open Nyx help'},
+            'max-w-[min(100vw-2rem,20rem)] min-h-12 h-auto px-4 py-3 rounded-full bg-emerald-500 text-zinc-950 text-sm font-bold shadow-lg hover:bg-emerald-400 text-center leading-snug whitespace-normal',
+        attributes: {
+          'aria-label': _open
+              ? 'Close Nyx help'
+              : (nyxMaintenance ? nyxMaintenanceMessage : 'Open Nyx help'),
+        },
         events: {'click': (_) => setState(() => _open = !_open)},
-        [.text(_open ? 'Hide Nyx' : 'Ask Nyx')],
+        [.text(_open ? 'Hide Nyx' : (nyxMaintenance ? nyxMaintenanceMessage : 'Ask Nyx'))],
       ),
     ]);
+  }
+}
+
+/// Centered maintenance copy. No composer, so nothing can be sent.
+class NyxMaintenanceNotice extends StatelessComponent {
+  final bool isDark;
+
+  const NyxMaintenanceNotice({this.isDark = true});
+
+  @override
+  Component build(BuildContext context) {
+    final title = isDark ? 'text-white' : 'text-zinc-900';
+    return div(
+      classes: 'flex-1 flex flex-col items-center justify-center text-center gap-3 px-5 py-8 min-w-0 max-w-full',
+      [
+        div(
+          classes: 'w-12 h-12 rounded-2xl bg-amber-500/10 text-amber-400 flex items-center justify-center shrink-0',
+          [lIcon('clock', cls: 'w-6 h-6')],
+        ),
+        p(
+          classes: 'm-0 text-sm sm:text-base font-semibold leading-relaxed $title',
+          [.text(nyxMaintenanceMessage)],
+        ),
+      ],
+    );
   }
 }

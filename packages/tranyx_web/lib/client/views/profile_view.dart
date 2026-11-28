@@ -7,8 +7,10 @@ import '../tranyx_app.dart';
 import '../ledger_summary.dart';
 import '../../components/ui_helpers.dart';
 import '../../state/app_state.dart';
+import '../../nyx_maintenance.dart';
 import '../../services/firebase_service.dart';
 import '../../services/web_interop.dart';
+import '../widgets/nyx_help_panel.dart';
 import '../widgets/p2p_admin_panel.dart';
 import '../widgets/withdraw_modal.dart';
 import 'package:shared/shared.dart';
@@ -3056,6 +3058,7 @@ class _HelpSupportState extends State<_HelpSupport> {
   }
 
   Future<void> sendChatMessage() async {
+    if (nyxMaintenance) return;
     final text = currentChatInput.trim();
     if (text.isEmpty) return;
 
@@ -3441,22 +3444,19 @@ class _HelpSupportState extends State<_HelpSupport> {
                   'px-6 py-4 border-b flex justify-between items-center '
                   '${isDark ? "bg-zinc-900/40 border-zinc-800" : "bg-zinc-50 border-zinc-200"}',
               [
-                div(classes: 'flex items-center gap-3', [
+                div(classes: 'flex items-center gap-3 min-w-0', [
                   div(
-                    classes: 'w-10 h-10 rounded-full logo-gradient flex items-center justify-center text-white',
+                    classes: 'w-10 h-10 rounded-full logo-gradient flex items-center justify-center text-white shrink-0',
                     [lIcon('zap', cls: 'w-5 h-5 text-white animate-pulse')],
                   ),
-                  div([
+                  div(classes: 'min-w-0', [
                     p(classes: 'font-extrabold text-sm ${isDark ? "text-zinc-200" : "text-zinc-800"}', [
                       Component.text('Nyx AI Support'),
                     ]),
-                    p(classes: 'text-xs text-emerald-400 font-bold flex items-center gap-1.5', [
-                      span(classes: 'w-2 h-2 rounded-full bg-emerald-400 animate-ping', []),
-                      Component.text(
-                        supportTokens != null
-                            ? 'Online Now • Tokens: ${supportTokens! % 1 == 0 ? supportTokens!.toInt() : supportTokens!.toStringAsFixed(1)}/5'
-                            : 'Online Now',
-                      ),
+                    p(classes: 'text-xs leading-snug font-bold ${nyxMaintenance ? "text-amber-400" : "text-emerald-400"}', [
+                      Component.text(nyxMaintenance ? nyxMaintenanceMessage : (supportTokens != null
+                          ? 'Online Now • Tokens: ${supportTokens! % 1 == 0 ? supportTokens!.toInt() : supportTokens!.toStringAsFixed(1)}/5'
+                          : 'Online Now')),
                     ]),
                   ]),
                 ]),
@@ -3470,7 +3470,9 @@ class _HelpSupportState extends State<_HelpSupport> {
               ],
             ),
 
-            // Messages Container
+            if (nyxMaintenance)
+              NyxMaintenanceNotice(isDark: isDark)
+            else ...[
             div(
               classes: 'p-6 h-[320px] overflow-y-auto space-y-4 ${isDark ? "bg-zinc-950/40" : "bg-zinc-50/50"}',
               [
@@ -3505,7 +3507,6 @@ class _HelpSupportState extends State<_HelpSupport> {
               ],
             ),
 
-            // Input Row
             div(
               classes:
                   'p-4 border-t flex gap-3 items-center '
@@ -3513,7 +3514,7 @@ class _HelpSupportState extends State<_HelpSupport> {
               [
                 input<String>(
                   classes:
-                      'flex-1 py-3 px-4 rounded-xl border outline-none text-sm transition-all '
+                      'flex-1 min-w-0 py-3 px-4 rounded-xl border outline-none text-sm transition-all '
                       '${isDark ? "bg-zinc-950 border-zinc-800 text-white focus:border-indigo-500" : "bg-zinc-50 border-zinc-200 text-zinc-900 focus:border-indigo-500"}',
                   value: currentChatInput,
                   attributes: {
@@ -3532,12 +3533,13 @@ class _HelpSupportState extends State<_HelpSupport> {
                 ),
                 button(
                   classes:
-                      'p-3 rounded-xl logo-gradient text-white hover:opacity-90 transition-opacity flex items-center justify-center',
+                      'p-3 rounded-xl logo-gradient text-white hover:opacity-90 transition-opacity flex items-center justify-center shrink-0',
                   events: {'click': (_) => sendChatMessage()},
                   [lIcon('send', cls: 'w-5 h-5 text-white')],
                 ),
               ],
             ),
+            ],
           ],
         ),
       ] else if (showTicketForm) ...[
@@ -3668,6 +3670,10 @@ class _HelpSupportState extends State<_HelpSupport> {
                 '${isDark ? "bg-zinc-900/60 border-zinc-800 hover:bg-zinc-800 hover:border-indigo-500/50" : "bg-white border-zinc-200 shadow-sm hover:shadow-md hover:border-indigo-400"}',
             events: {
               'click': (_) {
+                if (nyxMaintenance) {
+                  setState(() => showChat = true);
+                  return;
+                }
                 loadSupportTokens();
                 setState(() {
                   showChat = true;
@@ -3689,8 +3695,8 @@ class _HelpSupportState extends State<_HelpSupport> {
                 p(classes: 'font-bold text-sm ${isDark ? "text-zinc-200" : "text-zinc-800"}', [
                   Component.text('Start AI Chat'),
                 ]),
-                p(classes: 'text-xs text-zinc-500 mt-1', [
-                  Component.text('Instant dynamic answers'),
+                p(classes: 'text-xs leading-snug text-zinc-500 mt-1', [
+                  Component.text(nyxMaintenance ? nyxMaintenanceMessage : 'Instant dynamic answers'),
                 ]),
               ]),
             ],
