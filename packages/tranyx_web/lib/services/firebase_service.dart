@@ -1063,6 +1063,15 @@ class FirestoreService {
     return out;
   }
 
+  /// Role ratings are written by submitRentalRating. They stay off the owner sync payload
+  /// because public profile rules only allow the copied card fields.
+  Map<String, dynamic> _withRoleRatings(Map<String, dynamic> projected, Map raw) {
+    for (final key in ['hostRating', 'hostRatingCount', 'renterRating', 'renterRatingCount']) {
+      if (raw[key] != null) projected[key] = raw[key];
+    }
+    return projected;
+  }
+
   Future<void> _syncPublicProfile(String uid, Map data) async {
     if (uid != _authUid) return;
     try {
@@ -1081,7 +1090,7 @@ class FirestoreService {
   /// Never returns email, phone, wallet, balance, or verification flags.
   Future<Map<String, dynamic>?> getPublicProfileMap(String uid) async {
     final existing = await getDocument('public_profiles/$uid');
-    if (existing != null) return publicProfileFrom(uid, existing);
+    if (existing != null) return _withRoleRatings(publicProfileFrom(uid, existing), existing);
     if (uid != _authUid) return null;
     final own = await getDocument('users/$uid');
     if (own == null) return null;
@@ -3589,39 +3598,24 @@ class FirestoreService {
   }
 
   /// Submit a role-specific rating for a counterparty after a completed rental.
-  /// [role] must be 'renter' or 'host'.
-  /// Uses a weighted moving average: newRating = (existingRating * count + stars) / (count + 1).
+  /// [role] is who is being rated: 'renter' or 'host'.
+  /// The average is written by submitRentalRating (Admin SDK). Clients cannot update another user's doc.
   Future<void> submitRentalRating({
     required String targetUid,
-    required String callerUid, // UID of the person submitting the rating
-    required String role, // 'renter' or 'host'
-    required double stars, // 1.0 – 5.0
+    required String callerUid,
+    required String role,
+    required double stars,
     required String rentalId,
   }) async {
     assert(role == 'renter' || role == 'host', 'role must be renter or host');
     assert(stars >= 1.0 && stars <= 5.0, 'stars must be 1–5');
-
-    final field = role == 'renter' ? 'renterRating' : 'hostRating';
-    final countField = role == 'renter' ? 'renterRatingCount' : 'hostRatingCount';
-
-    // Fetch current values
-    final userDoc = await getPublicProfileMap(targetUid);
-    if (userDoc == null) throw Exception('User not found.');
-
-    final existingRating = (userDoc[field] as num?)?.toDouble() ?? 0.0;
-    final existingCount = (userDoc[countField] as num?)?.toInt() ?? 0;
-    final newCount = existingCount + 1;
-    final newRating = ((existingRating * existingCount) + stars) / newCount;
-
-    await setDocument('users/$targetUid', {
-      field: double.parse(newRating.toStringAsFixed(2)),
-      countField: newCount,
+    await callMoney('submitRentalRating', {
+      'rentalId': rentalId,
+      'role': role,
+      'stars': stars,
+      'targetUid': targetUid,
+      'callerUid': callerUid,
     });
-
-    // Mark this rental as rated so the button is hidden after submission
-    final ratedField = '${role}RatedBy_$callerUid';
-    final collection = rentalId.startsWith('ph_') ? 'property_history' : 'rental_history';
-    await setDocument('$collection/$rentalId', {ratedField: true});
   }
 
   /// Cancel rental — full refund (totalCost + bookingFee) back to rentee
