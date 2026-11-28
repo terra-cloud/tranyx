@@ -59,7 +59,11 @@ class _ChatWidgetState extends State<ChatWidget> {
     if (draft == kTranyxAssistantRefusal ||
         draft == kTranyxAssistantAdviceRefusal ||
         draft == kTranyxAssistantDataRefusal ||
-        draft == kTranyxAssistantQuotaRefusal) {
+        draft == kTranyxAssistantQuotaRefusal ||
+        draft == TranyxFirebaseAi.unavailable) {
+      if (draft == TranyxFirebaseAi.unavailable) {
+        s.showAppToast('Nyx', TranyxFirebaseAi.unavailable);
+      }
       return;
     }
     s.setState(() => s.chatInputText = draft == 'TRANSFER_TO_AGENT' ? '' : draft);
