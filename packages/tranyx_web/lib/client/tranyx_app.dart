@@ -6356,24 +6356,23 @@ class TranyxAppState extends State<TranyxApp> {
           'comment': comment.length > 500 ? comment.substring(0, 500) : comment,
         });
 
-        // Also update the job document
+        // Only the rated flag. Rewriting the whole job changes fields rule 1c does not allow.
         final jobDoc = await svc.getDocument('jobs/$jobId');
         if (jobDoc != null) {
-          final isEmployerRole = currentViewMode == AccountType.employer;
-          final isNyxianRole = currentViewMode == AccountType.nyxian;
+          final isEmployer = jobDoc['creatorId'] == uid;
+          final isNyxian = jobDoc['acceptedApplicantId'] == uid;
+          if (isEmployer || isNyxian) {
+            await svc.createOrUpdate('jobs/$jobId', {
+              if (isEmployer) 'employerRated': true,
+              if (isNyxian) 'nyxianRated': true,
+            });
+          }
 
-          await svc.createOrUpdate('jobs/$jobId', {
-            ...jobDoc,
-            if (isEmployerRole) 'employerRated': true,
-            if (isNyxianRole) 'nyxianRated': true,
-          });
-
-          // Update local state immediately so UI refreshes without reopening job details
           if (selectedJobData != null && selectedJobData!['id'] == jobId) {
             selectedJobData = {
               ...selectedJobData!,
-              if (isEmployerRole) 'employerRated': true,
-              if (isNyxianRole) 'nyxianRated': true,
+              if (isEmployer) 'employerRated': true,
+              if (isNyxian) 'nyxianRated': true,
             };
           }
         }

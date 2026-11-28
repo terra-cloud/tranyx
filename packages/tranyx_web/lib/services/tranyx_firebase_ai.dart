@@ -10,7 +10,9 @@ import 'web_interop.dart';
 /// Uses the public Firebase web apiKey plus an App Check token. There is no Gemini API key.
 class TranyxFirebaseAi {
   static const model = 'gemini-flash-latest';
-  static const unavailable = 'Nyx couldn’t answer just now. Please try again in a moment.';
+  /// Shown only after Gemini, the function, or the network call fails. A normal answer is unchanged.
+  static const unavailable = 'Nyx AI is under maintenance, check back soon';
+  static const _callTimeout = Duration(seconds: 25);
 
   /// Browser console only. Status and a short API message, never the key or the App Check token.
   static void Function(String message) log = _log;
@@ -105,16 +107,18 @@ class TranyxFirebaseAi {
       var appCheckToken = await readAppCheck(config.toMap(), tranyxAppCheckSiteKey);
       for (var attempt = 0; attempt < 2; attempt++) {
         try {
-          final response = await client.post(
-            endpoint(config.projectId),
-            headers: {
-              'Content-Type': 'application/json',
-              'x-goog-api-key': config.apiKey,
-              if (appCheckToken != null && appCheckToken.isNotEmpty) 'X-Firebase-AppCheck': appCheckToken,
-              if (idToken != null && idToken.isNotEmpty) 'Authorization': 'Firebase $idToken',
-            },
-            body: body,
-          );
+          final response = await client
+              .post(
+                endpoint(config.projectId),
+                headers: {
+                  'Content-Type': 'application/json',
+                  'x-goog-api-key': config.apiKey,
+                  if (appCheckToken != null && appCheckToken.isNotEmpty) 'X-Firebase-AppCheck': appCheckToken,
+                  if (idToken != null && idToken.isNotEmpty) 'Authorization': 'Firebase $idToken',
+                },
+                body: body,
+              )
+              .timeout(_callTimeout);
           if (response.statusCode == 200) {
             final decoded = jsonDecode(response.body);
             final text = _firstText(decoded);
