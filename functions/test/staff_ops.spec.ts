@@ -70,6 +70,15 @@ describe('claim / release', () => {
     expect((await db.doc('withdrawal_requests/w1').get()).get('agentId')).toBe('');
     expect((await op(agent2, { action: 'claimWithdrawal', withdrawalId: 'w1' })).status).toBe('AWAITING_AGENT_PAYMENT');
   });
+  it('a leftover agentId on PENDING_REVIEW is not a lock; the transaction assigns the caller', async () => {
+    await db.doc('withdrawal_requests/w1').set(withdrawal({ status: 'PENDING_REVIEW', agentId: 'ghost', agentName: 'Ghost' }));
+    const r = await op(agent, { action: 'claimWithdrawal', withdrawalId: 'w1' });
+    expect(r.status).toBe('AWAITING_AGENT_PAYMENT');
+    expect((await db.doc('withdrawal_requests/w1').get()).get('agentId')).toBe('agt');
+    const other = await err(op(agent2, { action: 'claimWithdrawal', withdrawalId: 'w1' }));
+    expect(other?.details?.code).toBe('CLAIMED_BY_OTHER');
+    expect((await db.doc('withdrawal_requests/w1').get()).get('agentId')).toBe('agt');
+  });
   it('plain users and unknown ids are refused; approved cashouts are not claimable', async () => {
     await db.doc('withdrawal_requests/w1').set(withdrawal());
     expect((await err(op(nobody, { action: 'claimWithdrawal', withdrawalId: 'w1' })))?.code).toBe('permission-denied');
