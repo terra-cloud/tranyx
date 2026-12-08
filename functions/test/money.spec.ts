@@ -98,7 +98,11 @@ describe('vehicle booking', () => {
     const esc = (await db.doc(`rental_escrows/${r.requestId}`).get()).data()!;
     expect(esc).toMatchObject({ status: 'Held', amount: 3000, totalPaid: 3090, renteeId: 'renter', hostId: 'host' });
     const req = (await db.doc(`rental_requests/${r.requestId}`).get()).data()!;
-    expect(req).toMatchObject({ totalCost: 3000, bookingFee: 90, status: 'Pending', renteeId: 'renter', brand: 'Toyota', durationType: 'Daily', multiplier: 3 });
+    expect(req).toMatchObject({
+      totalCost: 3000, bookingFee: 90, status: 'Pending', renteeId: 'renter', brand: 'Toyota', durationType: 'Daily', multiplier: 3,
+      rentalAmount: 3000, customerFeeRate: 0.03, customerFeeGross: 90, customerPaid: 3090,
+      hostCommissionRate: 0.03, hostDeduction: 90, hostNet: 2910,
+    });
   });
   it('stamps KYC from the user record, ignoring a client unverified snapshot', async () => {
     await db.doc('users/host').set({ idVerified: true, verificationLevel: 2 }, { merge: true });
