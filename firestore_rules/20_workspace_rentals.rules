@@ -164,7 +164,8 @@
       return (isHost || isRentee)
         && !changed.hasAny(['renteeId', 'renterId', 'hostId', 'bookingFee', 'discountAmount', 'promoCode',
                             'securityDepositAmount', 'baseRentAmount', 'hostCommissionRate', 'customerPlatformFeeAmount',
-                            'customerPlatformFeeRate', 'totalCustomerPaid', 'escrowStatus', 'refundAmount', 'createdAt'])
+                            'customerPlatformFeeRate', 'totalCustomerPaid', 'escrowStatus', 'refundAmount', 'createdAt',
+                            'rentalAmount', 'customerFeeRate', 'customerFeeGross', 'customerPaid', 'hostDeduction', 'hostNet'])
         && (!changed.hasAny(['status']) || (
           (after.status == 'Approved' && isHost && before.status == 'Pending') ||
           (after.status == 'Booked' && isRentee && before.status in ['Approved', 'Awaiting Signature']) ||

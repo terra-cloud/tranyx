@@ -5,6 +5,7 @@ import {
   type CallerAuth, type MoneyDeps,
 } from './money';
 import { parsePackage, promoDiscount, propertyFinancials, vehicleBasePrice } from './pricing';
+import { appliedRentalFees } from './rental_fees';
 
 /**
  * Phase 4 rentals + properties (vehicle and real estate share this module, `kind` picks the collections).
@@ -71,6 +72,7 @@ const SERVER_OWNED = new Set([
   'createdAt', 'approvedAt', 'rejectedAt', 'cancelledAt', 'completedAt', 'allowChat', 'baseRentAmount', 'securityDepositAmount',
     'customerPlatformFeeAmount', 'customerPlatformFeeRate', 'hostCommissionRate', 'totalCustomerPaid', 'appliedTier', 'unitRate',
   'totalDays', 'depositType', 'depositValue', 'escrowStatus', 'refundAmount',
+  'rentalAmount', 'customerFeeRate', 'customerFeeGross', 'customerPaid', 'hostDeduction', 'hostNet',
   'hostIsVerified', 'hostVerificationStatus', 'hostVerificationTier',
   'renteeIsVerified', 'renteeVerificationStatus', 'renteeVerificationTier',
 ]);
@@ -170,8 +172,19 @@ export async function bookingRequest(deps: MoneyDeps, auth: CallerAuth | undefin
       if (dsc == null) throw new HttpsError('failed-precondition', 'This promo code cannot be used.', { code: 'PROMO_INVALID' });
       discount = dsc;
     }
-    const finalFee = round2(Math.max(0, fee - discount));
-    const totalPaid = round2(base + finalFee + deposit);
+    // Snapshot the rates that applied to this booking. Completion reads the stored
+    // host rate; a later edit of the constants or settings/platform_fees does not
+    // rewrite this booking. Approve, reject, cancel, and complete do not touch these fields.
+    const snap = appliedRentalFees({
+      rentalAmount: base,
+      customerFeeRate: custRate,
+      customerFeeGross: fee,
+      discount,
+      securityDeposit: deposit,
+      hostCommissionRate: hostRate,
+    });
+    const finalFee = snap.customerFeeAmount;
+    const totalPaid = snap.customerPaid;
 
     w.debit(uid, totalPaid);
     const { request, escrow } = refs(deps, kind, requestId, listingId);
@@ -197,19 +210,30 @@ export async function bookingRequest(deps: MoneyDeps, auth: CallerAuth | undefin
       hostVerificationTier: hostBadge.tier,
       status: 'Pending',
       createdAt: now,
-      totalCost: kind === 'vehicle' ? base : totalPaid,
-      bookingFee: finalFee,
-      originalCost: base,
-      ...(kind === 'property' ? { customerPlatformFeeAmount: finalFee, totalCustomerPaid: totalPaid } : {}),
+      totalCost: kind === 'vehicle' ? snap.rentalAmount : snap.customerPaid,
+      bookingFee: snap.customerFeeAmount,
+      originalCost: snap.rentalAmount,
+      rentalAmount: snap.rentalAmount,
+      customerFeeRate: snap.customerFeeRate,
+      customerFeeGross: snap.customerFeeGross,
+      customerPaid: snap.customerPaid,
+      hostDeduction: snap.hostDeduction,
+      hostNet: snap.hostNet,
+      customerPlatformFeeRate: snap.customerFeeRate,
+      customerPlatformFeeAmount: snap.customerFeeAmount,
+      hostCommissionRate: snap.hostCommissionRate,
+      totalCustomerPaid: snap.customerPaid,
       ...(kind === 'vehicle' ? { brand: l.brand ?? '', model: l.model ?? '', year: l.year ?? '' } : { title: l.title ?? '' }),
       startDate, endDate,
       ...(promoCode ? { promoCode, discountAmount: discount } : {}),
     };
     const escrowDoc: Doc = {
       requestId, [c.idField]: listingId, renteeId: uid, renterId: uid, hostId, status: 'Held', createdAt: now,
-      amount: kind === 'vehicle' ? base : totalPaid,
-      baseAmount: base, bookingFee: finalFee, securityDepositAmount: deposit, totalPaid,
-      customerPlatformFeeAmount: finalFee, customerPlatformFeeRate: custRate, hostCommissionRate: hostRate,
+      amount: kind === 'vehicle' ? snap.rentalAmount : snap.customerPaid,
+      baseAmount: snap.rentalAmount, bookingFee: snap.customerFeeAmount, securityDepositAmount: snap.securityDeposit, totalPaid: snap.customerPaid,
+      customerPlatformFeeAmount: snap.customerFeeAmount, customerPlatformFeeRate: snap.customerFeeRate, hostCommissionRate: snap.hostCommissionRate,
+      rentalAmount: snap.rentalAmount, customerFeeRate: snap.customerFeeRate, customerFeeGross: snap.customerFeeGross,
+      customerPaid: snap.customerPaid, hostDeduction: snap.hostDeduction, hostNet: snap.hostNet,
       ...(kind === 'property' ? { baseRentAmount: base } : {}),
     };
     tx.create(request, requestDoc);
@@ -341,7 +365,9 @@ export async function bookingAction(deps: MoneyDeps, auth: CallerAuth | undefine
       // An unsigned booking (Pending / Approved / Awaiting Signature) cannot be paid out to the host.
       if (CLOSED.includes(reqStatus) || PRE_SIGN.includes(reqStatus)) throw new HttpsError('failed-precondition', 'This booking cannot be completed.');
       if (kind === 'vehicle') {
-        rate = VEHICLE_COMMISSION_RATE;
+        // The rate stored when the booking was created. The constant is only for
+        // escrows written before that field existed; it is the same 3% those payouts used.
+        rate = numOf(e.hostCommissionRate, VEHICLE_COMMISSION_RATE);
         commission = round2(numOf(e.amount) * rate);
         payout = round2(numOf(e.amount) - commission);
       } else {
