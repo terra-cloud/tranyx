@@ -98,7 +98,7 @@
         partnerRecord().get('renewalDate', 0) > request.time.toMillis();
     }
 
-    // areaKey is the city or municipality slug. Listing and job location wins; user city is only a fallback in the revenue job.
+    // areaKey is province plus city or municipality, for example samar-calbayog-city. Listing and job location wins; user city is only a fallback in the revenue job.
     function partnerCoversArea(areaKey) {
       return isActivePartner() && areaKey is string && areaKey.size() > 0 &&
         areaKey in partnerRecord().get('areaKeys', []);

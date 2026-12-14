@@ -70,7 +70,7 @@ Clients do not write these. Rules allow a super admin (`isClaimAdmin`) to read t
 | Collection | Id | Purpose |
 | --- | --- | --- |
 | `partners/{partnerId}` | Auth uid | Profile: `areas`, `areaKeys`, `licenseStart`, `termMonths`, `renewalDate`, `licenseFeePaid`, `status` (`active` \| `suspended` \| `expired`), `partnerShareBps`, `tranyxShareBps`, `targets` |
-| `area_assignments/{areaKey}` | city slug | `{ partnerId, active, city, municipality, province, region, areaKey }`. `active: true` is the exclusive lock |
+| `area_assignments/{areaKey}` | `province-place` slug | `{ partnerId, active, city, municipality, province, region, areaKey }`. `active: true` is the exclusive lock |
 | `partner_audit_log/{id}` | `pa_<action>_<partnerId>_<ms>` | Every admin and review action |
 | `area_revenue/{id}` | `<source>_<sourceId>` or that id plus `__reversal` | One settled or reversing line |
 | `area_revenue_index/{id}` | same ids | Idempotency. Not readable by clients |
@@ -82,7 +82,7 @@ Clients do not write these. Rules allow a super admin (`isClaimAdmin`) to read t
 
 ### Area on existing records
 
-Listings, jobs, bookings, and tickets the partner desk should show need `areaKey` set to the same city slug. Create and update write that slug from `areaKey`, `city`, `municipality`, `registeredCity`, or the city named in the address (`pickupAddress`, `address`, `location`). A pin with coordinates and no city stays unmapped and is absent from every partner area. A super admin can record missing areas from City Partners; that pass also reads `private/location`. The revenue job uses `areaKey`, then `city` / `registeredCity` / `municipality` on the record, then the same fields on the host, renter, or creator. A partner token cannot list a collection unless the query is `where('areaKey', '==', <their slug>)`. Guests and normal users are unchanged. Staff and admin claims are unchanged.
+`areaKey` is `province-place`, for example `samar-calbayog-city` or `batangas-san-jose`. The place slug folds ñ to n, reads Sto./Sta. as Santo/Santa, and treats `City of X`, `X City`, and a unique bare city name as the same city. A name that exists in more than one province, with no province on the listing, stays unmapped. Coordinates alone stay unmapped. Record areas from City Partners restamps listings, bookings, users, revenue lines, and partner licenses onto the new keys. A partner token cannot list a collection unless the query is `where('areaKey', '==', <their key>)`. Rules only check that the key is in the partner's `areaKeys`. Guests and normal users are unchanged. Staff and admin claims are unchanged.
 
 Partner tokens cannot read raw `users` (email, phone, wallet), `settings/platform_fees`, `platform_config`, `config`, `system_config`, KYC, escrow money, exact `private/location`, or another area's listings, jobs, bookings, or tickets. `directory` kind `users` returns `uid`, a shortened `displayName`, `areaKey`, `city`, `accountType`, and `partnerReview` only.
 
