@@ -82,6 +82,8 @@ class TransitRepository {
     final docRef = _firestore.collection('rentals').doc();
     final updatedRental = rental.toMap()
       ..['id'] = docRef.id;
+    final rentalArea = listingAreaKey(updatedRental);
+    if (rentalArea.isNotEmpty) updatedRental['areaKey'] = rentalArea;
     await docRef.set(updatedRental);
     await _chargeListingFee('vehicle', 'rentals', docRef.id);
     return docRef.id;
@@ -117,6 +119,8 @@ class TransitRepository {
     final updatedRental = Map<String, dynamic>.from(rentalMap)
       ..['id'] = docRef.id
       ..['createdAt'] = DateTime.now().millisecondsSinceEpoch;
+    final rentalArea = listingAreaKey(updatedRental);
+    if (rentalArea.isNotEmpty) updatedRental['areaKey'] = rentalArea;
     await docRef.set(updatedRental);
     await _chargeListingFee('vehicle', 'rentals', docRef.id);
     return docRef.id;
@@ -947,6 +951,8 @@ class TransitRepository {
       ..['id'] = docRef.id
       ..['isListingFeeWaived'] = true
       ..['status'] = 'Available';
+    final propertyArea = listingAreaKey(updatedPropMap);
+    if (propertyArea.isNotEmpty) updatedPropMap['areaKey'] = propertyArea;
     await docRef.set(updatedPropMap);
     await awardPointsIfEligible(property.hostId, 'post_property');
     return docRef.id;

@@ -443,6 +443,8 @@ class JobRepository {
     if (!filteredUpdates.containsKey('updatedAt')) {
       filteredUpdates['updatedAt'] = DateTime.now().millisecondsSinceEpoch;
     }
+    final areaKey = listingAreaKey({...data, ...filteredUpdates});
+    if (areaKey.isNotEmpty) filteredUpdates['areaKey'] = areaKey;
 
     await jobDocRef.update(filteredUpdates);
   }

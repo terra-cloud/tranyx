@@ -56,6 +56,35 @@ export function areaKeyFromRecord(data: Doc | undefined): string {
   return slugArea(data.city || data.registeredCity || data.municipality);
 }
 
+const ADDRESS_SKIP = new Set(['philippines', 'ph', 'metro manila', 'ncr']);
+
+/** City or municipality slug from a stored address. Coordinates alone do not map. */
+export function citySlugFromAddress(value: unknown): string {
+  const raw = String(value ?? '').trim();
+  if (!raw || raw.includes('*****')) return '';
+  const parts = raw.split(',')
+    .map((part) => part.trim())
+    .filter((part) => part && !/^brgy\.?\b/i.test(part) && !/^\d{4,}$/.test(part))
+    .filter((part) => !ADDRESS_SKIP.has(part.toLowerCase()));
+  if (!parts.length) return '';
+  const named = parts.find((part) => /\bcity\b/i.test(part));
+  const chosen = named ?? (parts.length >= 3 ? parts[parts.length - 2] : parts[parts.length - 1]);
+  const slug = slugArea(chosen);
+  return AREA_RE.test(slug) ? slug : '';
+}
+
+/** Prefer a stored area key or city field. Otherwise read the city out of the address. */
+export function areaKeyFromLocation(data: Doc | undefined): string {
+  const explicit = areaKeyFromRecord(data);
+  if (explicit) return explicit;
+  if (!data) return '';
+  for (const key of ['address', 'pickupAddress', 'location', 'destinationAddress']) {
+    const slug = citySlugFromAddress(data[key]);
+    if (slug) return slug;
+  }
+  return '';
+}
+
 export function periodOf(ms: number): string {
   const d = new Date(ms + MANILA);
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
@@ -321,6 +350,53 @@ async function resendPartnerVerification(input: {
   };
 }
 
+const COORD_KEYS = ['latitude', 'longitude', 'lat', 'lng', 'pickupLat', 'pickupLng'];
+
+/** One limited pass over jobs, rentals, and properties. Writes areaKey from the address or private/location. */
+async function backfillListingAreas(db: Firestore, body: Doc) {
+  const limit = 40;
+  const stamped: Doc[] = [];
+  const unmapped: Doc[] = [];
+  const next: Doc = {};
+  let scanned = 0;
+  for (const name of ['jobs', 'rentals', 'properties'] as const) {
+    let query = db.collection(name).orderBy(FieldPath.documentId()).limit(limit);
+    const cursor = str(body[`${name}After`], 200);
+    if (cursor) query = query.startAfter(cursor);
+    const snap = await query.get();
+    scanned += snap.size;
+    if (snap.size === limit) next[`${name}After`] = snap.docs[snap.docs.length - 1].id;
+    for (const doc of snap.docs) {
+      const data = doc.data();
+      if (areaKeyFromRecord(data)) continue;
+      let source = data;
+      let areaKey = areaKeyFromLocation(source);
+      if (!areaKey) {
+        const loc = await db.doc(`${name}/${doc.id}/private/location`).get();
+        if (loc.exists) {
+          source = { ...data, ...loc.data() };
+          areaKey = areaKeyFromLocation(source);
+        }
+      }
+      if (!areaKey) {
+        const coordinatesOnly = COORD_KEYS.some((key) => typeof source[key] === 'number');
+        unmapped.push({ collection: name, id: doc.id, reason: coordinatesOnly ? 'coordinates-only' : 'no-address' });
+        continue;
+      }
+      await doc.ref.set({ areaKey, updatedAt: Date.now() }, { merge: true });
+      stamped.push({ collection: name, id: doc.id, areaKey });
+    }
+  }
+  return {
+    scanned,
+    stampedCount: stamped.length,
+    unmappedCount: unmapped.length,
+    stamped: stamped.slice(0, 40),
+    unmapped: unmapped.slice(0, 40),
+    next,
+  };
+}
+
 export async function partnerAdmin(input: {
   callerUid: string | undefined;
   callerToken: Token;
@@ -340,6 +416,7 @@ export async function partnerAdmin(input: {
   if (action === 'accounts') return partnerAccounts(db, input.portal?.auth);
   if (action === 'setPartnerPassword') return setPartnerPassword(input, now);
   if (action === 'resendVerification') return resendPartnerVerification(input);
+  if (action === 'backfillAreas') return backfillListingAreas(db, body);
   if (action === 'setRevenueConfig') {
     if (typeof body.includeSubscriptions !== 'boolean') {
       throw new HttpsError('invalid-argument', 'includeSubscriptions must be true or false.');

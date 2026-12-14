@@ -5,6 +5,7 @@ import {
   ledger, notify, numOf, parseId, parseKey, readOp, requireAuth, round2, str, Wallet, writeOp, type CallerAuth, type MoneyDeps,
 } from './money';
 import { promoDiscount } from './pricing';
+import { areaKeyFromLocation } from './partner';
 
 /**
  * Phase 4 jobs / gigs. `escrow/{jobId}` is server-owned (Admin SDK only); amounts come from the
@@ -118,6 +119,8 @@ export async function jobAction(deps: MoneyDeps, auth: CallerAuth | undefined, d
         }
       }
       const hasLocation = Object.keys(location).length > 0;
+      const areaKey = areaKeyFromLocation({ ...fields, ...location });
+      if (areaKey) fields.areaKey = areaKey;
       tx.create(jobRef, {
         ...fields, id: jobId, creatorId: uid, status: 'Open', createdAt: now, pricingValue: price,
         applicantCount: 0, recentApplicantPhotos: [], applicantUids: [], hasTracker, hasInspectionHoldback: hasHoldback,

@@ -1,5 +1,9 @@
 # Scratchpad — web redesign Batch A
 
+## 2026-12-14 city partner areas
+- Listing areaKey comes from city/municipality or the city named in the address. Lat/lng alone is unmapped.
+- Partners sign in on the admin portal with the email and password an admin set. They are not signed up in the Tranyx app.
+
 ## Landed on feat/web-redesign-batch-a
 - W10/W20/W22 shell + dashboard/jobs (`c06d349`)
 - W30 vehicle filters/grid/banner + W40 message chips (this commit)

@@ -1,3 +1,5 @@
+import 'package:shared/shared.dart';
+
 /// Guest-visible listing summary. Exact address and coordinates are not on the public document.
 const String kPublicAddressMask = 'Brgy. *****, ****';
 
@@ -41,6 +43,11 @@ ListingLocationSplit splitListingLocation(Map data) {
   const addressKeys = {'address', 'landmark', 'location', 'pickupAddress', 'destinationAddress'};
   if (privateFields.keys.any(addressKeys.contains)) {
     publicFields['addressPublic'] = kPublicAddressMask;
+  }
+  final areaKey = listingAreaKey(data);
+  final current = publicFields['areaKey'];
+  if (areaKey.isNotEmpty && (current == null || current.toString().trim().isEmpty)) {
+    publicFields['areaKey'] = areaKey;
   }
   return ListingLocationSplit(publicFields, privateFields);
 }
