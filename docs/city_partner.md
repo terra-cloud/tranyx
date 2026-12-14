@@ -82,7 +82,7 @@ Clients do not write these. Rules allow a super admin (`isClaimAdmin`) to read t
 
 ### Area on existing records
 
-Listings, jobs, bookings, and tickets the partner desk should show need `areaKey` set to the same city slug. The revenue job uses `areaKey`, then `city` / `registeredCity` / `municipality` on the record, then the same fields on the host, renter, or creator. A partner token cannot list a collection unless the query is `where('areaKey', '==', <their slug>)`. Guests and normal users are unchanged. Staff and admin claims are unchanged.
+Listings, jobs, bookings, and tickets the partner desk should show need `areaKey` set to the same city slug. Create and update write that slug from `areaKey`, `city`, `municipality`, `registeredCity`, or the city named in the address (`pickupAddress`, `address`, `location`). A pin with coordinates and no city stays unmapped and is absent from every partner area. A super admin can record missing areas from City Partners; that pass also reads `private/location`. The revenue job uses `areaKey`, then `city` / `registeredCity` / `municipality` on the record, then the same fields on the host, renter, or creator. A partner token cannot list a collection unless the query is `where('areaKey', '==', <their slug>)`. Guests and normal users are unchanged. Staff and admin claims are unchanged.
 
 Partner tokens cannot read raw `users` (email, phone, wallet), `settings/platform_fees`, `platform_config`, `config`, `system_config`, KYC, escrow money, exact `private/location`, or another area's listings, jobs, bookings, or tickets. `directory` kind `users` returns `uid`, a shortened `displayName`, `areaKey`, `city`, `accountType`, and `partnerReview` only.
 

@@ -87,3 +87,47 @@ List<ListingTextBlock> parseListingDescription(String raw) {
   flushNumbered();
   return blocks;
 }
+
+final _areaSkip = {'philippines', 'ph', 'metro manila', 'ncr'};
+
+String _slugArea(Object? value) {
+  final raw = (value ?? '').toString().trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '-').replaceAll(RegExp(r'^-|-$'), '');
+  if (raw.length <= 80) return raw;
+  return raw.substring(0, 80).replaceAll(RegExp(r'-+$'), '');
+}
+
+String _citySlugFromAddress(Object? value) {
+  final raw = (value ?? '').toString().trim();
+  if (raw.isEmpty || raw.contains('*****')) return '';
+  final parts = raw
+      .split(',')
+      .map((part) => part.trim())
+      .where((part) => part.isNotEmpty && !RegExp(r'^brgy\.?\b', caseSensitive: false).hasMatch(part) && !RegExp(r'^\d{4,}$').hasMatch(part))
+      .where((part) => !_areaSkip.contains(part.toLowerCase()))
+      .toList();
+  if (parts.isEmpty) return '';
+  String? named;
+  for (final part in parts) {
+    if (RegExp(r'\bcity\b', caseSensitive: false).hasMatch(part)) {
+      named = part;
+      break;
+    }
+  }
+  final chosen = named ?? (parts.length >= 3 ? parts[parts.length - 2] : parts.last);
+  final slug = _slugArea(chosen);
+  return RegExp(r'^[a-z0-9](?:[a-z0-9-]{0,78}[a-z0-9])?$').hasMatch(slug) ? slug : '';
+}
+
+/// Area slug for a job, vehicle, or property. A stored area or city wins. Otherwise the
+/// city is read from the address. Coordinates alone return an empty string.
+String listingAreaKey(Map data) {
+  for (final key in ['areaKey', 'municipality', 'city', 'registeredCity']) {
+    final slug = _slugArea(data[key]);
+    if (slug.isNotEmpty && RegExp(r'^[a-z0-9](?:[a-z0-9-]{0,78}[a-z0-9])?$').hasMatch(slug)) return slug;
+  }
+  for (final key in ['address', 'pickupAddress', 'location', 'destinationAddress']) {
+    final slug = _citySlugFromAddress(data[key]);
+    if (slug.isNotEmpty) return slug;
+  }
+  return '';
+}

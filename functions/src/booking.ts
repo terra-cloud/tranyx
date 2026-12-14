@@ -5,6 +5,7 @@ import {
   type CallerAuth, type MoneyDeps,
 } from './money';
 import { parsePackage, promoDiscount, propertyFinancials, vehicleBasePrice } from './pricing';
+import { areaKeyFromLocation } from './partner';
 
 /**
  * Phase 4 rentals + properties (vehicle and real estate share this module, `kind` picks the collections).
@@ -179,6 +180,12 @@ export async function bookingRequest(deps: MoneyDeps, auth: CallerAuth | undefin
     if (existing.exists) throw new HttpsError('already-exists', 'This request was already submitted.');
 
     const copied = clientFields(d.request);
+    let areaKey = areaKeyFromLocation(l);
+    if (!areaKey) {
+      const loc = await tx.get(db.doc(`${c.listing}/${listingId}/private/location`));
+      if (loc.exists) areaKey = areaKeyFromLocation({ ...l, ...(loc.data() as Doc) });
+    }
+    if (areaKey && !str(l.areaKey, 80)) tx.set(listingSnap.ref, { areaKey }, { merge: true });
     const requestDoc: Doc = {
       ...copied,
       ...extra,
@@ -203,6 +210,7 @@ export async function bookingRequest(deps: MoneyDeps, auth: CallerAuth | undefin
       ...(kind === 'property' ? { customerPlatformFeeAmount: finalFee, totalCustomerPaid: totalPaid } : {}),
       ...(kind === 'vehicle' ? { brand: l.brand ?? '', model: l.model ?? '', year: l.year ?? '' } : { title: l.title ?? '' }),
       startDate, endDate,
+      ...(areaKey ? { areaKey } : {}),
       ...(promoCode ? { promoCode, discountAmount: discount } : {}),
     };
     const escrowDoc: Doc = {
