@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { initializeApp, getApps } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
-import { attributePartnerRevenue, callerIsSuperAdmin as isSuper, partnerAdmin, partnerDesk, type PortalAuth } from '../src/partner';
+import { areaKeyFromLocation, attributePartnerRevenue, callerIsSuperAdmin as isSuper, citySlugFromAddress, partnerAdmin, partnerDesk, type PortalAuth } from '../src/partner';
 import type { StaffAuth, StaffAuthUser } from '../src/staff_access';
 
 process.env.FIRESTORE_EMULATOR_HOST ??= '127.0.0.1:8189';
@@ -363,5 +363,24 @@ describe('city partner license', () => {
       callerUid: 'pCal', callerToken: token, db, now: OCT,
       data: { action: 'statement', period: '2026-10' },
     })).rejects.toMatchObject({ code: 'permission-denied' });
+  });
+
+  it('records a city from the address and reports coordinates-only listings', async () => {
+    expect(citySlugFromAddress('Brgy. Poblacion, Calbayog City, Samar')).toBe('calbayog-city');
+    expect(citySlugFromAddress('12 Mabini St, Calbayog')).toBe('calbayog');
+    expect(areaKeyFromLocation({ areaKey: 'tagbilaran', address: 'Calbayog City' })).toBe('tagbilaran');
+    expect(areaKeyFromLocation({ pickupLat: 12.06, pickupLng: 124.6 })).toBe('');
+    await db.doc('rentals/legacy').set({ pickupAddress: '12 Mabini St, Calbayog', hostId: 'h', status: 'Available' });
+    await db.doc('jobs/coords').set({ title: 'Pin only', status: 'Open' });
+    await db.doc('jobs/coords/private/location').set({ pickupLat: 12.1, pickupLng: 124.5 });
+    const report = await partnerAdmin({
+      callerUid: 'root', callerToken: superToken, auth, db, now: OCT,
+      data: { action: 'backfillAreas' },
+    });
+    expect((await db.doc('rentals/legacy').get()).get('areaKey')).toBe('calbayog');
+    expect(report.unmapped).toEqual(expect.arrayContaining([
+      expect.objectContaining({ collection: 'jobs', id: 'coords', reason: 'coordinates-only' }),
+    ]));
+    expect(JSON.stringify(report)).not.toContain('password');
   });
 });
