@@ -1,5 +1,6 @@
 import 'dart:math' show min;
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared/shared.dart';
@@ -319,93 +320,13 @@ class TransitRepository {
   }
 
   Future<void> approveBookingRequest(String requestId, String rentalId, bool allowChat) async {
-    final reqDoc = await _firestore.collection('rental_requests').doc(requestId).get();
-    if (!reqDoc.exists) throw Exception('Booking request not found.');
-    
-    final reqData = reqDoc.data()!;
-    if (reqData['status'] != 'Pending') throw Exception('Request is already processed.');
-
-    final rentalDoc = await _firestore.collection('rentals').doc(rentalId).get();
-    if (!rentalDoc.exists) throw Exception('Rental listing not found.');
-    final rental = VehicleRental.fromMap(rentalDoc.data()!, rentalId);
-
-    final startDate = (reqData['startDate'] as num?)?.toInt() ?? DateTime.now().millisecondsSinceEpoch;
-    final endDate = (reqData['endDate'] as num?)?.toInt() ?? DateTime.now().add(const Duration(days: 1)).millisecondsSinceEpoch;
-
-    final existingApproved = await getApprovedRequestsForVehicle(rentalId);
-    final approvedRanges = existingApproved
-        .where((r) => r['id'] != requestId && r['status']?.toString().toLowerCase() != 'pending')
-        .map((m) => BookingDateRange.fromMap(m))
-        .toList();
-    if (BookingAvailabilityHelper.hasRangeOverlap(startDate, endDate, approvedRanges)) {
-      throw Exception('Cannot approve booking: selected dates overlap with an already confirmed rental.');
-    }
-
-    final renteeId = reqData['renteeId'] as String;
-    final renteeName = reqData['renteeName'] as String;
-    final durationType = reqData['durationType'] as String;
-    final multiplier = (reqData['multiplier'] as num).toInt();
-    final totalCost = (reqData['totalCost'] as num).toDouble();
-    final hireWithDriver = reqData['hireWithDriver'] as bool? ?? false;
-    final rentalType = reqData['rentalType'] as String? ?? 'pickup';
-    final deliveryAddress = reqData['deliveryAddress'] as String? ?? '';
-
-    // Approve this request
-    await _firestore.collection('rental_requests').doc(requestId).update({
-      'status': 'Approved',
+    await _money('bookingAction', {
+      'kind': 'vehicle',
+      'action': 'approve',
+      'requestId': requestId,
+      'listingId': rentalId,
       'allowChat': allowChat,
-      'approvedAt': DateTime.now().millisecondsSinceEpoch,
     });
-
-
-    final reqBookingFee = (reqData['bookingFee'] as num? ?? totalCost * 0.03).toDouble();
-
-    // Update rental doc
-    await _firestore.collection('rentals').doc(rentalId).update({
-      'status': 'Awaiting Signature',
-      'renteeId': renteeId,
-      'renteeName': renteeName,
-      'renteePhotoUrl': reqData['renteePhotoUrl'] ?? '',
-      'rentalDurationType': durationType,
-      'rentalMultiplier': multiplier,
-      'startDate': startDate,
-      'endDate': endDate,
-      'totalCost': totalCost,
-      'bookingFee': reqBookingFee,
-      'renteeSignatureName': '',
-      'signedAt': 0,
-      'currentRequestId': requestId,
-      'allowChat': allowChat,
-      'hireWithDriver': hireWithDriver,
-      'rentalType': rentalType,
-      'deliveryAddress': deliveryAddress,
-      'renteeLicenseNumber': reqData['licenseNumber'] ?? '',
-    });
-
-    // Reject conflicting pending requests for same vehicle
-    final otherRequests = await _firestore
-        .collection('rental_requests')
-        .where('rentalId', isEqualTo: rentalId)
-        .where('status', isEqualTo: 'Pending')
-        .get();
-
-    final conflictingRequests = BookingAvailabilityHelper.filterConflictingRequests(
-      startDate,
-      endDate,
-      otherRequests.docs.map((d) => {'id': d.id, ...d.data()}),
-      currentRequestId: requestId,
-    );
-
-    for (final otherReq in conflictingRequests) {
-      await rejectBookingRequest(otherReq['id'] as String);
-    }
-
-    // Notify Renter
-    await createNotification(
-      uid: renteeId,
-      title: 'Booking Approved',
-      message: 'Your booking request for ${rental.brand} ${rental.model} was approved. Please sign the contract.',
-    );
   }
 
   Future<void> rejectBookingRequest(String requestId) async {
@@ -580,7 +501,17 @@ class TransitRepository {
     if (rental.renteeId == null || rental.renteeId!.isEmpty) {
       await _firestore.collection('rentals').doc(actualRentalId).update({'status': 'Available'});
       if (resolvedReqId != null && resolvedReqId.isNotEmpty) {
-        await _firestore.collection('rental_requests').doc(resolvedReqId).update({'status': 'Cancelled'});
+        final req = await _firestore.collection('rental_requests').doc(resolvedReqId).get();
+        if (req.exists) {
+          final me = FirebaseAuth.instance.currentUser?.uid;
+          final action = me != null && req.data()?['renteeId']?.toString() == me ? 'cancelRequest' : 'reject';
+          await _money('bookingAction', {
+            'kind': 'vehicle',
+            'action': action,
+            'requestId': resolvedReqId,
+            'listingId': actualRentalId,
+          });
+        }
       }
       return;
     }
@@ -1218,87 +1149,13 @@ class TransitRepository {
   }
 
   Future<void> approvePropertyBookingRequest(String requestId, String propertyId, bool allowChat) async {
-    final reqDoc = await _firestore.collection('property_requests').doc(requestId).get();
-    if (!reqDoc.exists) throw Exception('Booking request not found.');
-
-    final reqData = reqDoc.data()!;
-    if (reqData['status'] != 'Pending') throw Exception('Request is already processed.');
-
-    final propDoc = await _firestore.collection('properties').doc(propertyId).get();
-    if (!propDoc.exists) throw Exception('Property listing not found.');
-    final property = PropertyRental.fromMap(propDoc.data()!, propertyId);
-
-    final startDate = (reqData['startDate'] as num?)?.toInt() ?? DateTime.now().millisecondsSinceEpoch;
-    final endDate = (reqData['endDate'] as num?)?.toInt() ?? DateTime.now().add(const Duration(days: 30)).millisecondsSinceEpoch;
-
-    final existingApproved = await getApprovedRequestsForProperty(propertyId);
-    final approvedRanges = existingApproved
-        .where((r) => r['id'] != requestId && r['status']?.toString().toLowerCase() != 'pending')
-        .map((m) => BookingDateRange.fromMap(m))
-        .toList();
-    if (BookingAvailabilityHelper.hasRangeOverlap(startDate, endDate, approvedRanges)) {
-      throw Exception('Cannot approve booking: selected dates overlap with an already confirmed rental.');
-    }
-
-    final renteeId = reqData['renteeId'] as String;
-    final renteeName = reqData['renteeName'] as String;
-    final durationType = reqData['durationType'] as String;
-    final multiplier = (reqData['multiplier'] as num).toInt();
-    final totalCost = (reqData['totalCost'] as num).toDouble();
-    final baseRentAmount = (reqData['baseRentAmount'] as num?)?.toDouble() ?? totalCost;
-    final securityDepositAmount = (reqData['securityDepositAmount'] as num?)?.toDouble() ?? 0.0;
-    final customerPlatformFeeRate = (reqData['customerPlatformFeeRate'] as num?)?.toDouble() ?? 0.03;
-    final customerPlatformFeeAmount = (reqData['customerPlatformFeeAmount'] as num?)?.toDouble() ?? (reqData['bookingFee'] as num?)?.toDouble() ?? (baseRentAmount * 0.03);
-    final hostCommissionRate = (reqData['hostCommissionRate'] as num?)?.toDouble() ?? 0.07;
-    final totalCustomerPaid = (reqData['totalCustomerPaid'] as num?)?.toDouble() ?? (baseRentAmount + customerPlatformFeeAmount + securityDepositAmount);
-
-    await _firestore.collection('property_requests').doc(requestId).update({
-      'status': 'Approved',
+    await _money('bookingAction', {
+      'kind': 'property',
+      'action': 'approve',
+      'requestId': requestId,
+      'listingId': propertyId,
       'allowChat': allowChat,
-      'approvedAt': DateTime.now().millisecondsSinceEpoch,
     });
-
-
-    await _firestore.collection('properties').doc(propertyId).update({
-      'status': 'Awaiting Signature',
-      'renteeId': renteeId,
-      'renteeName': renteeName,
-      'renteePhotoUrl': reqData['renteePhotoUrl'] ?? '',
-      'rentalDurationType': durationType,
-      'rentalMultiplier': multiplier,
-      'startDate': startDate,
-      'endDate': endDate,
-      'totalCost': totalCost,
-      'baseRentAmount': baseRentAmount,
-      'securityDepositAmount': securityDepositAmount,
-      'customerPlatformFeeRate': customerPlatformFeeRate,
-      'customerPlatformFeeAmount': customerPlatformFeeAmount,
-      'hostCommissionRate': hostCommissionRate,
-      'totalCustomerPaid': totalCustomerPaid,
-      'bookingFee': customerPlatformFeeAmount,
-      'renteeSignatureName': '',
-      'signedAt': 0,
-      'currentRequestId': requestId,
-      'allowChat': allowChat,
-      'licenseNumber': reqData['licenseNumber'] ?? '',
-    });
-
-    final allRequests = await _firestore
-        .collection('property_requests')
-        .where('propertyId', isEqualTo: propertyId)
-        .where('status', isEqualTo: 'Pending')
-        .get();
-
-    final conflictingRequests = BookingAvailabilityHelper.filterConflictingRequests(
-      startDate,
-      endDate,
-      allRequests.docs.map((d) => {'id': d.id, ...d.data()}),
-      currentRequestId: requestId,
-    );
-
-    for (final otherReq in conflictingRequests) {
-      await rejectPropertyBookingRequest(otherReq['id'] as String);
-    }
   }
 
   Future<void> rejectPropertyBookingRequest(String requestId) async {
@@ -1481,7 +1338,17 @@ class TransitRepository {
     if (property.renteeId == null || property.renteeId!.isEmpty) {
       await _firestore.collection('properties').doc(actualPropertyId).update({'status': 'Available'});
       if (resolvedReqId != null && resolvedReqId.isNotEmpty) {
-        await _firestore.collection('property_requests').doc(resolvedReqId).update({'status': 'Cancelled'});
+        final req = await _firestore.collection('property_requests').doc(resolvedReqId).get();
+        if (req.exists) {
+          final me = FirebaseAuth.instance.currentUser?.uid;
+          final action = me != null && req.data()?['renteeId']?.toString() == me ? 'cancelRequest' : 'reject';
+          await _money('bookingAction', {
+            'kind': 'property',
+            'action': action,
+            'requestId': resolvedReqId,
+            'listingId': actualPropertyId,
+          });
+        }
       }
       return;
     }
@@ -2217,7 +2084,6 @@ class TransitRepository {
     if (extData['status'] != 'Pending') throw Exception('Extension already processed.');
 
     final rentalId = extData['rentalId'] as String;
-    final extendHours = (extData['extendHours'] as num).toInt();
 
     final rentalDoc = await _firestore.collection('rentals').doc(rentalId).get();
     if (!rentalDoc.exists) throw Exception('Rental listing not found.');
@@ -2226,15 +2092,8 @@ class TransitRepository {
     final approved = await _money('rentalExtension', {'action': 'approve', 'extensionId': extensionId});
     final fee = (approved['fee'] as num?)?.toDouble() ?? (extData['fee'] as num).toDouble();
 
-    // 3. Update rental endDate and totalCost
-    final currentEndMs = rentalData['endDate'] as int? ?? DateTime.now().millisecondsSinceEpoch;
     final currentCost = (rentalData['totalCost'] as num? ?? 0.0).toDouble();
-    final newEndDate = DateTime.fromMillisecondsSinceEpoch(currentEndMs).add(Duration(hours: extendHours));
-
-    await _firestore.collection('rentals').doc(rentalId).update({
-      'endDate': newEndDate.millisecondsSinceEpoch,
-      'totalCost': currentCost + fee,
-    });
+    await _firestore.collection('rentals').doc(rentalId).update({ 'totalCost': currentCost + fee });
 
     final resolvedReqId = extData['requestId'] as String? ?? rentalData['currentRequestId'] as String?;
     if (resolvedReqId != null && resolvedReqId.isNotEmpty) {
@@ -2242,10 +2101,7 @@ class TransitRepository {
       final reqDoc = await reqRef.get();
       if (reqDoc.exists) {
         final reqCost = (reqDoc.data()?['totalCost'] as num? ?? 0.0).toDouble();
-        await reqRef.update({
-          'endDate': newEndDate.millisecondsSinceEpoch,
-          'totalCost': reqCost + fee,
-        });
+        await reqRef.update({ 'totalCost': reqCost + fee });
       }
     }
   }

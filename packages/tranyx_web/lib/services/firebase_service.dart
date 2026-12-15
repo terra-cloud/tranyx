@@ -2912,110 +2912,13 @@ class FirestoreService {
 
   /// Approve a booking request and automatically reject all other requests for the same vehicle
   Future<void> approveBookingRequest(String requestId, String rentalId, bool allowChat) async {
-    final reqDoc = await getDocument('rental_requests/$requestId');
-    if (reqDoc == null) throw Exception('Booking request not found.');
-    if (reqDoc['status'] != 'Pending') throw Exception('Request is already processed.');
-
-    final rentalDoc = await getDocument('rentals/$rentalId');
-    if (rentalDoc == null) throw Exception('Rental listing not found.');
-    final rental = VehicleRental.fromMap(rentalDoc, rentalId);
-
-    final startDate = getEpochMs(reqDoc['startDate']);
-    final endDate = getEpochMs(reqDoc['endDate']);
-
-    // Verify that this requested date range does not overlap with an already approved booking
-    if (startDate > 0 && endDate > 0) {
-      final existingApproved = await getApprovedRequestsForVehicle(rentalId);
-      final approvedRanges = existingApproved
-          .where((r) => r['id'] != requestId && r['status']?.toString().toLowerCase() != 'pending')
-          .map((m) => BookingDateRange.fromMap(m))
-          .toList();
-      if (BookingAvailabilityHelper.hasRangeOverlap(startDate, endDate, approvedRanges)) {
-        throw Exception('Cannot approve booking: selected dates overlap with an already confirmed rental.');
-      }
-    }
-
-    final party = BookingApprovalSnapshot.fromRequest(reqDoc);
-    final renteeId = party.renteeId;
-    final renteeName = party.renteeName;
-    final durationType = party.durationType;
-    final multiplier = party.multiplier;
-    final totalCost = (reqDoc['totalCost'] as num).toDouble();
-    final hireWithDriver = reqDoc['hireWithDriver'] as bool? ?? false;
-    final rentalType = reqDoc['rentalType'] as String? ?? 'pickup';
-    final deliveryAddress = reqDoc['deliveryAddress'] as String? ?? '';
-    final startDateInt = startDate;
-    final endDateInt = endDate;
-
-    // 1. Approve this request
-    await setDocument('rental_requests/$requestId', {
-      'status': 'Approved',
+    await callMoney('bookingAction', {
+      'kind': 'vehicle',
+      'action': 'approve',
+      'requestId': requestId,
+      'listingId': rentalId,
       'allowChat': allowChat,
-      'approvedAt': DateTime.now().millisecondsSinceEpoch,
     });
-
-    final reqBookingFee = (reqDoc['bookingFee'] as num? ?? totalCost * 0.03).toDouble();
-
-    // 3. Update the rental listing document with renter details - Status set to "Awaiting Signature"
-    await setDocument('rentals/$rentalId', {
-      'status': 'Awaiting Signature',
-      'renteeId': renteeId,
-      'renteeName': renteeName,
-      'renteePhotoUrl': reqDoc['renteePhotoUrl'] ?? '',
-      'rentalDurationType': durationType,
-      'rentalMultiplier': multiplier,
-      'startDate': startDateInt,
-      'endDate': endDateInt,
-      'totalCost': totalCost,
-      'bookingFee': reqBookingFee,
-      'renteeSignatureName': '',
-      'renteeLicenseNumber': reqDoc['licenseNumber'] ?? '',
-      'signedAt': 0,
-      'trackingLat': rental.pickupLat,
-      'trackingLng': rental.pickupLng,
-      'hireWithDriver': hireWithDriver,
-      'rentalType': rentalType,
-      'deliveryAddress': deliveryAddress,
-      'currentRequestId': requestId,
-      'allowChat': allowChat,
-      'hostIsVerified': reqDoc['hostIsVerified'] ?? (rentalDoc['hostIsVerified'] ?? (rentalDoc['hostVerificationStatus'] == 'VERIFIED')),
-      'hostVerificationStatus': reqDoc['hostVerificationStatus'] ?? (rentalDoc['hostVerificationStatus'] ?? ((rentalDoc['hostIsVerified'] == true) ? 'VERIFIED' : 'UNVERIFIED')),
-      'hostVerificationTier': reqDoc['hostVerificationTier'] ?? (rentalDoc['hostVerificationTier'] ?? ((rentalDoc['hostIsVerified'] == true) ? 'Government ID Verified' : 'None')),
-      'renteeIsVerified': reqDoc['renteeIsVerified'] ?? (reqDoc['renteeVerificationStatus'] == 'VERIFIED'),
-      'renteeVerificationStatus': reqDoc['renteeVerificationStatus'] ?? 'UNVERIFIED',
-      'renteeVerificationTier': reqDoc['renteeVerificationTier'] ?? 'None',
-    });
-
-    // 4. Selectively reject only other pending requests that overlap with the approved dates
-    final allRequests = await getPendingRequestsForVehicle(rentalId);
-    final conflictingRequests = BookingAvailabilityHelper.filterConflictingRequests(
-      startDateInt,
-      endDateInt,
-      allRequests,
-      currentRequestId: requestId,
-    );
-    for (final otherReq in conflictingRequests) {
-      final otherReqId = otherReq['id'] as String;
-      try {
-        await rejectBookingRequest(otherReqId);
-      } catch (e) {
-        print('Error rejecting conflicting request $otherReqId: $e');
-      }
-    }
-
-    // Notifications
-    await createNotification(
-      uid: renteeId,
-      title: 'Booking Request Approved',
-      message:
-          'Your request to book ${rental.brand} ${rental.model} has been approved! Please sign the contract to activate the rental.',
-    );
-    await createNotification(
-      uid: rental.hostId,
-      title: 'Booking Approved',
-      message:
-          'You approved $renteeName\'s booking request for ${rental.brand} ${rental.model}. Awaiting renter\'s signature.',
-    );
   }
 
   /// Sign vehicle contract to activate booking
@@ -3639,10 +3542,19 @@ class FirestoreService {
     final rental = VehicleRental.fromMap(rentalDoc, actualRentalId);
 
     if (rental.renteeId == null || rental.renteeId!.isEmpty) {
-      // Never booked — just reset status
       await setDocument('rentals/$actualRentalId', {'status': 'Available'});
-      if (resolvedReqId != null) {
-        await setDocument('rental_requests/$resolvedReqId', {'status': 'Cancelled'});
+      if (resolvedReqId != null && resolvedReqId.isNotEmpty) {
+        final req = await getDocument('rental_requests/$resolvedReqId');
+        if (req != null) {
+          final me = _authUid;
+          final action = me != null && me == req['renteeId']?.toString() ? 'cancelRequest' : 'reject';
+          await callMoney('bookingAction', {
+            'kind': 'vehicle',
+            'action': action,
+            'requestId': resolvedReqId,
+            'listingId': actualRentalId,
+          });
+        }
       }
       return;
     }
@@ -3962,27 +3874,15 @@ class FirestoreService {
     });
     final paidFee = (ext['fee'] as num?)?.toDouble() ?? fee;
 
-    final currentEndMs = rentalDoc['endDate'] as int? ?? DateTime.now().millisecondsSinceEpoch;
     final currentCost = (rentalDoc['totalCost'] as num? ?? 0.0).toDouble();
+    await setDocument('rentals/$rentalId', { 'totalCost': currentCost + paidFee });
 
-    final newEndDate = DateTime.fromMillisecondsSinceEpoch(currentEndMs).add(Duration(hours: extendHours));
-
-    await setDocument('rentals/$rentalId', {
-      ...rentalDoc,
-      'endDate': newEndDate.millisecondsSinceEpoch,
-      'totalCost': currentCost + paidFee,
-    });
-
-    // Also update canonical rental_requests record so renterActiveBookings reflects the extended return time
+    // The server writes the new return time. Clients cannot change request dates.
     if (resolvedReqId != null && resolvedReqId.isNotEmpty) {
       final reqDoc = await getDocument('rental_requests/$resolvedReqId');
       if (reqDoc != null) {
         final reqCost = (reqDoc['totalCost'] as num? ?? 0.0).toDouble();
-        await setDocument('rental_requests/$resolvedReqId', {
-          ...reqDoc,
-          'endDate': newEndDate.millisecondsSinceEpoch,
-          'totalCost': reqCost + paidFee,
-        });
+        await setDocument('rental_requests/$resolvedReqId', { 'totalCost': reqCost + paidFee });
       }
     }
   }
@@ -3994,7 +3894,6 @@ class FirestoreService {
     if (extDoc['status'] != 'Pending') throw Exception('Extension already processed.');
 
     final rentalId = extDoc['rentalId'] as String;
-    final extendHours = (extDoc['extendHours'] as num).toInt();
 
     final rentalDoc = await getDocument('rentals/$rentalId');
     if (rentalDoc == null) throw Exception('Rental listing not found.');
@@ -4003,28 +3902,15 @@ class FirestoreService {
     final approved = await callMoney('rentalExtension', {'action': 'approve', 'extensionId': extensionId});
     final fee = (approved['fee'] as num?)?.toDouble() ?? (extDoc['fee'] as num).toDouble();
 
-    // 3. Update rental endDate and totalCost
-    final currentEndMs = rentalDoc['endDate'] as int? ?? DateTime.now().millisecondsSinceEpoch;
     final currentCost = (rentalDoc['totalCost'] as num? ?? 0.0).toDouble();
-
-    final newEndDate = DateTime.fromMillisecondsSinceEpoch(currentEndMs).add(Duration(hours: extendHours));
-
-    await setDocument('rentals/$rentalId', {
-      ...rentalDoc,
-      'endDate': newEndDate.millisecondsSinceEpoch,
-      'totalCost': currentCost + fee,
-    });
+    await setDocument('rentals/$rentalId', { 'totalCost': currentCost + fee });
 
     final resolvedReqId = extDoc['requestId'] as String? ?? rentalDoc['currentRequestId'] as String?;
     if (resolvedReqId != null && resolvedReqId.isNotEmpty) {
       final reqDoc = await getDocument('rental_requests/$resolvedReqId');
       if (reqDoc != null) {
         final reqCost = (reqDoc['totalCost'] as num? ?? 0.0).toDouble();
-        await setDocument('rental_requests/$resolvedReqId', {
-          ...reqDoc,
-          'endDate': newEndDate.millisecondsSinceEpoch,
-          'totalCost': reqCost + fee,
-        });
+        await setDocument('rental_requests/$resolvedReqId', { 'totalCost': reqCost + fee });
       }
     }
   }
@@ -4334,108 +4220,13 @@ class FirestoreService {
 
   /// Approve a booking request, set status to Awaiting Signature, reject other requests
   Future<void> approvePropertyBookingRequest(String requestId, String propertyId, bool allowChat) async {
-    final reqDoc = await getDocument('property_requests/$requestId');
-    if (reqDoc == null) throw Exception('Booking request not found.');
-    if (reqDoc['status'] != 'Pending') throw Exception('Request is already processed.');
-
-    final propDoc = await getDocument('properties/$propertyId');
-    if (propDoc == null) throw Exception('Property listing not found.');
-    final property = PropertyRental.fromMap(propDoc, propertyId);
-
-    final startDate = getEpochMs(reqDoc['startDate']);
-    final endDate = getEpochMs(reqDoc['endDate']);
-
-    if (startDate > 0 && endDate > 0) {
-      final existingApproved = await getApprovedRequestsForProperty(propertyId);
-      final approvedRanges = existingApproved
-          .where((r) => r['id'] != requestId && r['status']?.toString().toLowerCase() != 'pending')
-          .map((m) => BookingDateRange.fromMap(m))
-          .toList();
-      if (BookingAvailabilityHelper.hasRangeOverlap(startDate, endDate, approvedRanges)) {
-        throw Exception('Cannot approve booking: selected dates overlap with an already confirmed rental.');
-      }
-    }
-
-    final party = BookingApprovalSnapshot.fromRequest(reqDoc);
-    final renteeId = party.renteeId;
-    final renteeName = party.renteeName;
-    final durationType = party.durationType;
-    final multiplier = party.multiplier;
-    final totalPaid = (reqDoc['totalCustomerPaid'] as num?)?.toDouble() ?? (reqDoc['totalCost'] as num).toDouble();
-    final baseRent = (reqDoc['baseRentAmount'] as num?)?.toDouble() ?? totalPaid;
-    final secDeposit = (reqDoc['securityDepositAmount'] as num?)?.toDouble() ?? 0.0;
-    final bookingFee = (reqDoc['customerPlatformFeeAmount'] as num?)?.toDouble() ?? (reqDoc['bookingFee'] as num? ?? 0.0).toDouble();
-    final custFeeRate = (reqDoc['customerPlatformFeeRate'] as num?)?.toDouble() ?? 0.03;
-    final hostCommRate = (reqDoc['hostCommissionRate'] as num?)?.toDouble() ?? 0.07;
-
-    // 1. Approve request
-    await setDocument('property_requests/$requestId', {
-      'status': 'Approved',
+    await callMoney('bookingAction', {
+      'kind': 'property',
+      'action': 'approve',
+      'requestId': requestId,
+      'listingId': propertyId,
       'allowChat': allowChat,
-      'approvedAt': DateTime.now().millisecondsSinceEpoch,
     });
-
-
-    // 3. Update property listing
-    await setDocument('properties/$propertyId', {
-      'status': 'Awaiting Signature',
-      'renteeId': renteeId,
-      'renteeName': renteeName,
-      'renteePhotoUrl': reqDoc['renteePhotoUrl'] ?? '',
-      'rentalDurationType': durationType,
-      'rentalMultiplier': multiplier,
-      'startDate': startDate,
-      'endDate': endDate,
-      'totalCost': totalPaid,
-      'baseRentAmount': baseRent,
-      'securityDepositAmount': secDeposit,
-      'bookingFee': bookingFee,
-      'customerPlatformFeeRate': custFeeRate,
-      'hostCommissionRate': hostCommRate,
-      'renteeSignatureName': '',
-      'signedAt': 0,
-      'currentRequestId': requestId,
-      'allowChat': allowChat,
-      'licenseNumber': reqDoc['licenseNumber'] ?? '',
-      'hostIsVerified': reqDoc['hostIsVerified'] ?? (propDoc['hostIsVerified'] ?? (propDoc['hostVerificationStatus'] == 'VERIFIED')),
-      'hostVerificationStatus': reqDoc['hostVerificationStatus'] ?? (propDoc['hostVerificationStatus'] ?? ((propDoc['hostIsVerified'] == true) ? 'VERIFIED' : 'UNVERIFIED')),
-      'hostVerificationTier': reqDoc['hostVerificationTier'] ?? (propDoc['hostVerificationTier'] ?? ((propDoc['hostIsVerified'] == true) ? 'Government ID Verified' : 'None')),
-      'renteeIsVerified': reqDoc['renteeIsVerified'] ?? (reqDoc['renteeVerificationStatus'] == 'VERIFIED'),
-      'renteeVerificationStatus': reqDoc['renteeVerificationStatus'] ?? 'UNVERIFIED',
-      'renteeVerificationTier': reqDoc['renteeVerificationTier'] ?? 'None',
-    });
-
-    // 4. Selectively reject only other pending requests that overlap with the approved dates
-    if (startDate > 0 && endDate > 0) {
-      final allRequests = await getPropertyPendingRequestsForProperty(propertyId);
-      final conflictingRequests = BookingAvailabilityHelper.filterConflictingRequests(
-        startDate,
-        endDate,
-        allRequests,
-        currentRequestId: requestId,
-      );
-      for (final otherReq in conflictingRequests) {
-        final otherReqId = otherReq['id'] as String;
-        try {
-          await rejectPropertyBookingRequest(otherReqId);
-        } catch (e) {
-          print('Error rejecting conflicting property request $otherReqId: $e');
-        }
-      }
-    }
-
-    // Notifications
-    await createNotification(
-      uid: renteeId,
-      title: 'Property Request Approved',
-      message:
-          'Your request to rent "${property.title}" has been approved! Please sign the lease agreement to finalize.',
-    );
-    await createNotification(
-      uid: property.hostId,
-      title: 'Booking Approved',
-      message: 'You approved $renteeName\'s request for "${property.title}". Awaiting tenant signature.',
-    );
   }
 
   /// Reject a property booking request and set escrow to RefundPending for automated reconciliation
@@ -4621,8 +4412,18 @@ class FirestoreService {
 
     if (property.renteeId == null || property.renteeId!.isEmpty) {
       await setDocument('properties/$actualPropertyId', {'status': 'Available'});
-      if (resolvedReqId != null) {
-        await setDocument('property_requests/$resolvedReqId', {'status': 'Cancelled'});
+      if (resolvedReqId != null && resolvedReqId.isNotEmpty) {
+        final req = await getDocument('property_requests/$resolvedReqId');
+        if (req != null) {
+          final me = _authUid;
+          final action = me != null && me == req['renteeId']?.toString() ? 'cancelRequest' : 'reject';
+          await callMoney('bookingAction', {
+            'kind': 'property',
+            'action': action,
+            'requestId': resolvedReqId,
+            'listingId': actualPropertyId,
+          });
+        }
       }
       return;
     }
