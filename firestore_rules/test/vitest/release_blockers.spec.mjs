@@ -1,5 +1,5 @@
 // Public-release blockers: job_secrets, rental_requests / property_requests guard. Emulator only (demo-tranyx).
-import { describe, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
 import { doc, getDoc, setDoc, updateDoc, deleteDoc } from 'firebase/firestore';
 import { setupEnv, seed, user, guest, adminClaim, userProfile, job, vehicle } from './helpers.mjs';
@@ -107,5 +107,31 @@ describe('listing dateBlocks stay server-owned', () => {
     await assertFails(updateDoc(doc(user('host'), 'rentals/r1'), { dateBlocks: [] }));
     await assertSucceeds(setDoc(doc(user('host'), 'rentals/newok'), open));
     await assertFails(setDoc(doc(user('host'), 'rentals/newbad'), { ...open, dateBlocks: blocks }));
+  });
+});
+
+describe('vehicle evSpecs', () => {
+  const good = { batteryKwh: 60.5, rangeKm: 420, connector: 'Type 2 + CCS2', maxAcKw: 11, maxDcKw: 150, motorPowerKw: 150, drivetrain: 'RWD' };
+  const openListing = () => {
+    const { pickupAddress, pickupLat, pickupLng, ...open } = vehicle('host');
+    return open;
+  };
+
+  it('a host can store a valid evSpecs map and an electric type must include one', async () => {
+    await seed({ 'users/host': userProfile('host') });
+    const open = openListing();
+    await assertSucceeds(setDoc(doc(user('host'), 'rentals/evok'), { ...open, type: 'electric', fuelType: 'Electric', evSpecs: good }));
+    await assertFails(setDoc(doc(user('host'), 'rentals/evmissing'), { ...open, type: 'electric', fuelType: 'Electric' }));
+    await assertSucceeds(setDoc(doc(user('host'), 'rentals/gas'), open));
+    await assertFails(setDoc(doc(user('host'), 'rentals/gasbad'), { ...open, evSpecs: { ...good, batteryKwh: -1 } }));
+  });
+
+  it('a host can replace evSpecs on edit, and dateBlocks stays blocked on that write', async () => {
+    await seed({ 'users/host': userProfile('host'), 'rentals/r1': vehicle('host', { type: 'electric', fuelType: 'Electric', evSpecs: good }) });
+    await assertSucceeds(updateDoc(doc(user('host'), 'rentals/r1'), { evSpecs: { batteryKwh: 82, rangeKm: 500, connector: 'CCS2' } }));
+    await assertFails(updateDoc(doc(user('host'), 'rentals/r1'), { evSpecs: good, dateBlocks: [] }));
+    const read = (await getDoc(doc(user('host'), 'rentals/r1'))).data();
+    expect(read.dateBlocks).toBeUndefined();
+    expect(read.evSpecs.connector).toBe('CCS2');
   });
 });

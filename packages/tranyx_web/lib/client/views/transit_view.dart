@@ -29,7 +29,7 @@ class _TransitViewComponentState extends State<TransitViewComponent> {
   set _searchQuery(String v) => component.state.rentalsSearchQuery = v;
   double? _maxPrice;
   String _selectedDurationFilter = 'any'; // 'any', 'daily', 'weekly', 'monthly', 'yearly'
-  String _selectedVehicleType = 'any'; // W30 type chip: any/car/motorcycle/truck/van/mpv
+  String _selectedVehicleType = 'any'; // W30 type chip: any/car/motorcycle/truck/van/mpv/electric
   bool _rentalsMapView = false; // W30 grid/map toggle (≥834)
 
   // Property specific filters
@@ -202,6 +202,7 @@ class _TransitViewComponentState extends State<TransitViewComponent> {
         if (r['isDeleted'] == true || r['acceptingBookings'] == false) return false;
         if (r['isPublished'] == false) return false;
 
+        final fuel = (r['fuelType'] ?? '').toString().toLowerCase();
         if (_searchQuery.isNotEmpty) {
           final query = _searchQuery.toLowerCase();
           final brand = (r['brand'] ?? '').toString().toLowerCase();
@@ -211,6 +212,7 @@ class _TransitViewComponentState extends State<TransitViewComponent> {
           if (!brand.contains(query) &&
               !model.contains(query) &&
               !type.contains(query) &&
+              !fuel.contains(query) &&
               !loc.contains(query)) {
             return false;
           }
@@ -222,6 +224,7 @@ class _TransitViewComponentState extends State<TransitViewComponent> {
           final hay = '$type $category';
           final want = _selectedVehicleType.toLowerCase();
           if (!hay.contains(want) &&
+              !(want == 'electric' && fuel == 'electric') &&
               !(want == 'car' && (hay.contains('sedan') || hay.contains('hatch') || hay.contains('suv'))) &&
               !(want == 'motorcycle' && (hay.contains('motor') || hay.contains('scooter') || hay.contains('bike'))) &&
               !(want == 'truck' && (hay.contains('truck') || hay.contains('l300') || hay.contains('pickup'))) &&
@@ -747,6 +750,7 @@ class _TransitViewComponentState extends State<TransitViewComponent> {
             option(value: 'motorcycle', selected: _selectedVehicleType == 'motorcycle', [Component.text('Motorcycles')]),
             option(value: 'mpv', selected: _selectedVehicleType == 'mpv', [Component.text('MPV / Van')]),
             option(value: 'truck', selected: _selectedVehicleType == 'truck', [Component.text('Trucks')]),
+            option(value: 'electric', selected: _selectedVehicleType == 'electric', [Component.text('Electric')]),
           ],
         )),
         _lab('Distance', isDark, select(

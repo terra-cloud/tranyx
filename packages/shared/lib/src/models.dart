@@ -1046,6 +1046,9 @@ class VehicleRental {
   final String? fuelType; // 'Gasoline', 'Diesel', 'Electric', 'Hybrid'
   final String? transmission; // 'Automatic', 'Manual'
 
+  /// Battery, range, and charging port for an electric listing. Null on other vehicles.
+  final Map<String, dynamic>? evSpecs;
+
   // Driver services info
   final bool offersDriver;
   final double driverDailyPrice;
@@ -1148,6 +1151,7 @@ class VehicleRental {
     this.trackingLng,
     this.fuelType,
     this.transmission,
+    this.evSpecs,
     required this.pickupAddress,
     required this.pickupLat,
     required this.pickupLng,
@@ -1189,6 +1193,7 @@ class VehicleRental {
       'isDeleted': isDeleted,
       'fuelType': fuelType,
       'transmission': transmission,
+      if (evSpecs != null) 'evSpecs': evSpecs,
       'offersDriver': offersDriver,
       'driverDailyPrice': driverDailyPrice,
       'driverNote': driverNote,
@@ -1267,6 +1272,7 @@ class VehicleRental {
       isDeleted: isDel,
       fuelType: map['fuelType'] as String?,
       transmission: map['transmission'] as String?,
+      evSpecs: map['evSpecs'] is Map ? Map<String, dynamic>.from(map['evSpecs'] as Map) : null,
       offersDriver: map['offersDriver'] as bool? ?? false,
       driverDailyPrice: (map['driverDailyPrice'] as num?)?.toDouble() ?? 0.0,
       driverNote: map['driverNote'] ?? '',
@@ -1362,6 +1368,7 @@ class VehicleRental {
     double? trackingLng,
     String? fuelType,
     String? transmission,
+    Map<String, dynamic>? evSpecs,
     String? pickupAddress,
     double? pickupLat,
     double? pickupLng,
@@ -1425,6 +1432,7 @@ class VehicleRental {
       trackingLng: trackingLng ?? this.trackingLng,
       fuelType: fuelType ?? this.fuelType,
       transmission: transmission ?? this.transmission,
+      evSpecs: evSpecs ?? this.evSpecs,
       pickupAddress: pickupAddress ?? this.pickupAddress,
       pickupLat: pickupLat ?? this.pickupLat,
       pickupLng: pickupLng ?? this.pickupLng,

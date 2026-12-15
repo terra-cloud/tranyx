@@ -113,6 +113,13 @@ class _ListVehicleModalState extends State<ListVehicleModalComponent> {
   String _plateNumber = '';
   String _fuelType = 'Gasoline'; // 'Gasoline', 'Diesel', 'Electric', 'Hybrid'
   String _transmission = 'Automatic'; // 'Automatic', 'Manual'
+  String _batteryKwh = '';
+  String _rangeKm = '';
+  String _connector = '';
+  String _maxAcKw = '';
+  String _maxDcKw = '';
+  String _motorPowerKw = '';
+  String _drivetrain = '';
 
   // Pricing
   String _price12h = '';
@@ -171,6 +178,11 @@ class _ListVehicleModalState extends State<ListVehicleModalComponent> {
 
     if (_brand.isEmpty || _model.isEmpty || _year.isEmpty || _plateNumber.isEmpty) {
       setState(() => _error = 'Please fill out all vehicle details.');
+      return;
+    }
+    final evError = _evSpecsError();
+    if (evError != null) {
+      setState(() => _error = evError);
       return;
     }
 
@@ -252,6 +264,7 @@ class _ListVehicleModalState extends State<ListVehicleModalComponent> {
         plateNumber: _plateNumber,
         fuelType: _fuelType,
         transmission: _transmission,
+        evSpecs: _evSpecsMap(),
         interiorPhotoUrl: _imageUrls.isNotEmpty ? _imageUrls[0] : '',
         frontPhotoUrl: _imageUrls.length > 1 ? _imageUrls[1] : '',
         backPhotoUrl: _imageUrls.length > 2 ? _imageUrls[2] : '',
@@ -324,6 +337,11 @@ class _ListVehicleModalState extends State<ListVehicleModalComponent> {
         setState(
           () => _error = 'Please enter a valid Philippine Plate Number (e.g. ABC-1234, MC-12345) or MV File Number.',
         );
+        return;
+      }
+      final evError = _evSpecsError();
+      if (evError != null) {
+        setState(() => _error = evError);
         return;
       }
     } else if (_step == 2) {
@@ -517,6 +535,7 @@ class _ListVehicleModalState extends State<ListVehicleModalComponent> {
                         _brand = '';
                         _model = '';
                         _year = '';
+                        if (selected == VehicleType.electric) _fuelType = 'Electric';
                       });
                     },
                   },
@@ -543,10 +562,14 @@ class _ListVehicleModalState extends State<ListVehicleModalComponent> {
                       },
                     },
                     [
-                      option(value: 'Gasoline', selected: _fuelType == 'Gasoline', [Component.text('Gasoline')]),
-                      option(value: 'Diesel', selected: _fuelType == 'Diesel', [Component.text('Diesel')]),
-                      option(value: 'Electric', selected: _fuelType == 'Electric', [Component.text('Electric')]),
-                      option(value: 'Hybrid', selected: _fuelType == 'Hybrid', [Component.text('Hybrid')]),
+                      if (_selectedType == VehicleType.electric)
+                        option(value: 'Electric', selected: true, [Component.text('Electric')])
+                      else ...[
+                        option(value: 'Gasoline', selected: _fuelType == 'Gasoline', [Component.text('Gasoline')]),
+                        option(value: 'Diesel', selected: _fuelType == 'Diesel', [Component.text('Diesel')]),
+                        option(value: 'Electric', selected: _fuelType == 'Electric', [Component.text('Electric')]),
+                        option(value: 'Hybrid', selected: _fuelType == 'Hybrid', [Component.text('Hybrid')]),
+                      ],
                     ],
                   ),
                 ]),
@@ -571,6 +594,8 @@ class _ListVehicleModalState extends State<ListVehicleModalComponent> {
                   ),
                 ]),
               ]),
+
+              if (EvSpecs.needsSpecs(_selectedType, _fuelType)) _evSpecFields(isDark),
 
               div(classes: 'grid grid-cols-2 gap-4', [
                 _selectField(
@@ -1405,6 +1430,55 @@ class _ListVehicleModalState extends State<ListVehicleModalComponent> {
   String? _addonFeeError() {
     return VehiclePricingRules.addonFeeError('Car Wash Fee', _carWashFee) ??
         VehiclePricingRules.addonFeeError('Delivery Fee', _deliveryFee);
+  }
+
+  String? _evSpecsError() {
+    return EvSpecs.validate(
+      required: EvSpecs.needsSpecs(_selectedType, _fuelType),
+      batteryKwh: _batteryKwh,
+      rangeKm: _rangeKm,
+      connector: _connector,
+      maxAcKw: _maxAcKw,
+      maxDcKw: _maxDcKw,
+      motorPowerKw: _motorPowerKw,
+      drivetrain: _drivetrain,
+    );
+  }
+
+  Map<String, dynamic>? _evSpecsMap() {
+    return EvSpecs.toMap(
+      required: EvSpecs.needsSpecs(_selectedType, _fuelType),
+      batteryKwh: _batteryKwh,
+      rangeKm: _rangeKm,
+      connector: _connector,
+      maxAcKw: _maxAcKw,
+      maxDcKw: _maxDcKw,
+      motorPowerKw: _motorPowerKw,
+      drivetrain: _drivetrain,
+    );
+  }
+
+  Component _evSpecFields(bool isDark) {
+    return div(
+      classes: 'mt-4 mb-4 p-4 rounded-xl border ${isDark ? "bg-zinc-800/30 border-zinc-700" : "bg-emerald-50 border-emerald-200"}',
+      [
+        p(classes: 'text-sm font-semibold mb-1 ${isDark ? "text-emerald-300" : "text-emerald-800"}', [
+          Component.text('Electric vehicle specs'),
+        ]),
+        p(classes: 'text-xs ${isDark ? "text-zinc-400" : "text-zinc-600"} mb-3', [
+          Component.text('Battery, range, and charging port are required so renters can see them. The rest are optional.'),
+        ]),
+        div(classes: 'grid grid-cols-1 md:grid-cols-2 gap-4', [
+          _inputField('Battery capacity (kWh)', _batteryKwh, (v) => setState(() => _batteryKwh = v), isDark, placeholder: 'e.g. 60.5'),
+          _inputField('Range per full charge (km)', _rangeKm, (v) => setState(() => _rangeKm = v), isDark, placeholder: 'e.g. 420'),
+          _selectField('Charging port', _connector, EvSpecs.connectors, false, (v) => setState(() => _connector = v), isDark, placeholder: 'Select port'),
+          _inputField('Max AC charging (kW, optional)', _maxAcKw, (v) => setState(() => _maxAcKw = v), isDark, placeholder: 'e.g. 11'),
+          _inputField('Max DC fast charging (kW, optional)', _maxDcKw, (v) => setState(() => _maxDcKw = v), isDark, placeholder: 'e.g. 150'),
+          _inputField('Motor power (kW, optional)', _motorPowerKw, (v) => setState(() => _motorPowerKw = v), isDark, placeholder: 'e.g. 150'),
+          _selectField('Drivetrain (optional)', _drivetrain, EvSpecs.drivetrains, false, (v) => setState(() => _drivetrain = v), isDark, placeholder: 'Select drivetrain'),
+        ]),
+      ],
+    );
   }
 
   Component _inputField(
