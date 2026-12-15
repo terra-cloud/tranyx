@@ -3772,8 +3772,12 @@ class FirestoreService {
       updatedMap['extraPhotos'] = rentalDoc['extraPhotos'];
     }
 
-    // Remove null values so setDocument's updateMask does not delete existing fields
+    // Remove null values so setDocument's updateMask does not delete existing fields.
+    // A cleared evSpecs map is written as null so an edit off Electric does not keep the old specs.
     updatedMap.removeWhere((_, value) => value == null);
+    if (updatedRental.evSpecs == null && rentalDoc['evSpecs'] != null) {
+      updatedMap['evSpecs'] = null;
+    }
 
     try {
       await setDocument('rentals/$rentalId', updatedMap);

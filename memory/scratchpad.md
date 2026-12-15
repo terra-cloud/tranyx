@@ -1,5 +1,12 @@
 # Scratchpad — web redesign Batch A
 
+## 2026-12-15 Electric vehicles
+- VehicleType.electric is the catalog type. fuelType already had Gasoline/Diesel/Electric/Hybrid. Specs show for type electric or fuelType Electric. Hybrid does not require them.
+- Brands and models are under VehicleType.electric in VehicleSpecDatabase. BYD, Tesla, MG, Nissan Leaf, Hyundai, Kia, BMW, Mercedes-Benz, Volvo, Porsche, VinFast, GAC Aion, Geely, Chery, Omoda, Jaecoo, Zeekr, Wuling, Ora, Changan, Xpeng.
+- evSpecs map: batteryKwh, rangeKm, connector required. maxAcKw, maxDcKw, motorPowerKw, drivetrain optional. Bounds match the create rule (battery 0–500 exclusive of 0, range 0–2000 exclusive of 0, connector 1–40 chars).
+- Create rule calls evSpecsOk. Host update only whitelists the key. Calling the check on update pushed the rental update rule over the 1,000-expression cap and turned the dateBlocks denial into that error. dateBlocks is still not client-writable.
+- Cloud Functions do not validate vehicle type. No admin-portal code in this repo.
+
 ## 2026-12-15 PSGC codes
 - Listing areaKey is the city PSGC code. provinceCode and barangayCode sit beside it. Barangays load from `/psgc/b/{provinceCode}.json`, keyed by city code. The file is cached when the province is picked.
 - MapLibre plus Nominatim. The city bounding box from Nominatim search limits the camera, suggestions, and pins. No polygon, so the box is rectangular.
