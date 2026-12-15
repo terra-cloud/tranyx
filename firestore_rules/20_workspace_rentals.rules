@@ -37,9 +37,11 @@
       allow read: if !isPartnerToken() || (resource != null && partnerCoversArea(resource.data.get('areaKey', '')));
       allow create: if isActiveUser() && request.resource.data.hostId == request.auth.uid &&
         isValidVehiclePricing(request.resource.data) && vehicleAddonFeesOk(request.resource.data) &&
-        !hasExactListingLocation(request.resource.data);
+        !hasExactListingLocation(request.resource.data) &&
+        !('dateBlocks' in request.resource.data);
       
-      allow update: if !listingUpdateTouchesExactLocation() && (
+      allow update: if !listingUpdateTouchesExactLocation() &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['dateBlocks']) && (
         // 1. Host (Vehicle Owner): Can update vehicle/price details & accept bookings when not actively rented
         (isActiveUser() && resource.data.hostId == request.auth.uid && 
           request.resource.data.hostId == resource.data.hostId &&

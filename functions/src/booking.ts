@@ -32,6 +32,110 @@ const OPEN_REQUEST = ['Pending'];
 const PRE_SIGN = ['Pending', 'Approved', 'Awaiting Signature'];
 const CLOSED = ['Rejected', 'Cancelled', 'Completed', 'Refunded'];
 
+// Philippines is UTC+8 year-round (no DST). Wall-clock math stays in this file so a later client can mirror it.
+const MANILA_OFFSET_MS = 8 * 60 * 60 * 1000;
+/** Pickups are allowed in [open, cutoff) Asia/Manila. */
+export const VEHICLE_PICKUP_OPEN_HOUR = 5;
+export const VEHICLE_PICKUP_CUTOFF_HOUR = 22;
+/** Grace after return, and the same gap required before the next pickup. A listing may set turnaroundMs. */
+export const VEHICLE_TURNAROUND_MS = 60 * 60 * 1000;
+export const HOLD_TTL_MS = 24 * 60 * 60 * 1000;
+const OVERLAP_MSG = 'These times overlap an existing booking. Choose a different pickup or return.';
+const PICKUP_WINDOW_MSG = 'Vehicle pickup must start between 5:00 AM and 10:00 PM (Asia/Manila).';
+// Confirmed stays that predate dateBlocks. Pending holds live on the listing; expiry sweep is later.
+const OCCUPIED_REQUEST = new Set([
+  'approved', 'rented', 'booked', 'active', 'ongoing',
+  'awaiting signature', 'on the way', 'on the way to rentee', 'returning',
+]);
+
+export interface ManilaWall {
+  y: number;
+  m: number;
+  d: number;
+  hour: number;
+  minute: number;
+  second: number;
+  millis: number;
+}
+
+export function manilaWall(ms: number): ManilaWall {
+  const shifted = new Date(ms + MANILA_OFFSET_MS);
+  return {
+    y: shifted.getUTCFullYear(),
+    m: shifted.getUTCMonth() + 1,
+    d: shifted.getUTCDate(),
+    hour: shifted.getUTCHours(),
+    minute: shifted.getUTCMinutes(),
+    second: shifted.getUTCSeconds(),
+    millis: shifted.getUTCMilliseconds(),
+  };
+}
+
+export function manilaWallToMs(y: number, m: number, d: number, hour: number, minute = 0, second = 0, millis = 0): number {
+  return Date.UTC(y, m - 1, d, hour - 8, minute, second, millis);
+}
+
+function manilaMinutes(ms: number): number {
+  const w = manilaWall(ms);
+  return w.hour * 60 + w.minute + w.second / 60 + w.millis / 60000;
+}
+
+export function vehiclePickupAllowed(startMs: number): boolean {
+  const minutes = manilaMinutes(startMs);
+  return minutes >= VEHICLE_PICKUP_OPEN_HOUR * 60 && minutes < VEHICLE_PICKUP_CUTOFF_HOUR * 60;
+}
+
+/** Earliest pickup after [returnAt]. returnAt + buffer, or the next opening when that lands at/after the cutoff. */
+export function earliestPickupAfterReturn(returnAt: number, bufferMs: number): number {
+  const candidate = returnAt + Math.max(0, bufferMs);
+  if (manilaMinutes(candidate) < VEHICLE_PICKUP_CUTOFF_HOUR * 60) return candidate;
+  const w = manilaWall(candidate);
+  return manilaWallToMs(w.y, w.m, w.d + 1, VEHICLE_PICKUP_OPEN_HOUR);
+}
+
+export function intervalsOverlap(a0: number, a1: number, b0: number, b1: number): boolean {
+  return a0 < b1 && b0 < a1;
+}
+
+/** Property stay: check-in Manila midnight through the midnight after the checkout day (return day included). */
+export function propertyStayInterval(startMs: number, endMs: number): { startAt: number; endAt: number } {
+  const startWall = manilaWall(startMs);
+  const startAt = manilaWallToMs(startWall.y, startWall.m, startWall.d, 0);
+  const endWall = manilaWall(endMs);
+  const exactMidnight = endWall.hour === 0 && endWall.minute === 0 && endWall.second === 0 && endWall.millis === 0;
+  const checkout = manilaWall(exactMidnight ? endMs - 1 : endMs);
+  const endAt = manilaWallToMs(checkout.y, checkout.m, checkout.d, 0) + DAY_MS;
+  return { startAt, endAt };
+}
+
+function instantOf(v: unknown): number {
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  if (v instanceof Date) return v.getTime();
+  if (v && typeof v === 'object' && typeof (v as { toMillis?: unknown }).toMillis === 'function') {
+    const n = (v as { toMillis: () => number }).toMillis();
+    return Number.isFinite(n) ? n : 0;
+  }
+  return 0;
+}
+
+function turnaroundMs(kind: Kind, listing: Doc): number {
+  if (kind !== 'vehicle') return 0;
+  const custom = listing.turnaroundMs;
+  if (typeof custom === 'number' && Number.isFinite(custom) && custom >= 0) return custom;
+  return VEHICLE_TURNAROUND_MS;
+}
+
+function stayOf(kind: Kind, startMs: number, endMs: number): { startAt: number; endAt: number } | null {
+  if (!(startMs > 0) || !(endMs > startMs)) return null;
+  return kind === 'property' ? propertyStayInterval(startMs, endMs) : { startAt: startMs, endAt: endMs };
+}
+
+/** Stored block is the real rental. The grace period is applied only while checking. */
+function occupiedWindow(kind: Kind, startAt: number, endAt: number, bufferMs: number): { start: number; end: number } {
+  if (kind !== 'vehicle' || !(bufferMs > 0)) return { start: startAt, end: endAt };
+  return { start: startAt - bufferMs, end: earliestPickupAfterReturn(endAt, bufferMs) };
+}
+
 type Doc = Record<string, any>;
 
 /** Government ID accepted. Matches the profile KYC card: users.idVerified, level 2, or an approved submission. */
@@ -133,6 +237,34 @@ export async function bookingRequest(deps: MoneyDeps, auth: CallerAuth | undefin
     if (blocked.includes(String(l.status)) || l.isDeleted === true || l.acceptingBookings === false) {
       throw new HttpsError('failed-precondition', 'This listing is not accepting new bookings.');
     }
+    const stay = stayOf(kind, startDate, endDate);
+    if (!stay) throw new HttpsError('invalid-argument', 'Return must be after pickup.');
+    if (kind === 'vehicle' && !vehiclePickupAllowed(stay.startAt)) {
+      throw new HttpsError('failed-precondition', PICKUP_WINDOW_MSG);
+    }
+    const bufferMs = turnaroundMs(kind, l);
+    const clashes = (startAt: number, endAt: number) => {
+      const occ = occupiedWindow(kind, startAt, endAt, bufferMs);
+      return intervalsOverlap(stay.startAt, stay.endAt, occ.start, occ.end);
+    };
+    const blocks = Array.isArray(l.dateBlocks) ? l.dateBlocks as Doc[] : [];
+    for (const block of blocks) {
+      if (!block || typeof block !== 'object') continue;
+      if (String(block.state ?? '').toLowerCase() === 'hold') {
+        const exp = instantOf(block.expiresAt);
+        if (exp > 0 && exp <= now) continue;
+      }
+      const s = instantOf(block.startAt);
+      const e = instantOf(block.endAt);
+      if (s > 0 && e > s && clashes(s, e)) throw new HttpsError('failed-precondition', OVERLAP_MSG);
+    }
+    const occSnap = await tx.get(db.collection(c.requests).where(c.idField, '==', listingId));
+    for (const doc of occSnap.docs) {
+      const q = doc.data() as Doc;
+      if (!OCCUPIED_REQUEST.has(String(q.status ?? '').toLowerCase().trim())) continue;
+      const iv = stayOf(kind, instantOf(q.startDate), instantOf(q.endDate));
+      if (iv && clashes(iv.startAt, iv.endAt)) throw new HttpsError('failed-precondition', OVERLAP_MSG);
+    }
     const fees = (feeSnap.exists ? feeSnap.data() : {}) as Doc;
 
     let base: number;
@@ -195,10 +327,16 @@ export async function bookingRequest(deps: MoneyDeps, auth: CallerAuth | undefin
       const loc = await tx.get(db.doc(`${c.listing}/${listingId}/private/location`));
       if (loc.exists) areaKey = areaKeyFromLocation({ ...l, ...(loc.data() as Doc) });
     }
+    const cityPatch: Doc = {
+      dateBlocks: [...blocks, { startAt: stay.startAt, endAt: stay.endAt, state: 'hold', requestId, expiresAt: now + HOLD_TTL_MS }],
+    };
     if (areaKey && !str(l.areaKey, 80)) {
-      const provinceCode = provinceCodeForCity(areaKey);
-      tx.set(listingSnap.ref, { areaKey, cityCode: areaKey, ...(provinceCode ? { provinceCode } : {}) }, { merge: true });
+      const stamped = provinceCodeForCity(areaKey);
+      cityPatch.areaKey = areaKey;
+      cityPatch.cityCode = areaKey;
+      if (stamped) cityPatch.provinceCode = stamped;
     }
+    tx.set(listingSnap.ref, cityPatch, { merge: true });
     const cityCode = str(l.cityCode, 12) || areaKey;
     const provinceCode = str(l.provinceCode, 12) || provinceCodeForCity(cityCode);
     const barangayCode = str(l.barangayCode, 12);

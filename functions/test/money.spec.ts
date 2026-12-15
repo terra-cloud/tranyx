@@ -4,7 +4,7 @@ import { initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import type { MoneyDeps } from '../src/money';
 import { subscribeWithBalance } from '../src/subscribe';
-import { bookingAction, bookingPartyStatus, bookingRequest, listingFee, rentalExtension } from '../src/booking';
+import { bookingAction, bookingPartyStatus, bookingRequest, earliestPickupAfterReturn, listingFee, rentalExtension } from '../src/booking';
 import { submitRentalRating } from '../src/ratings';
 import { jobAction } from '../src/jobs';
 import { fixedListingFee, optimizedBase, promoDiscount, propertyFinancials, vehicleAddonFees, wantsVehicleDelivery } from '../src/pricing';
@@ -133,11 +133,11 @@ describe('vehicle booking', () => {
     expect(pickupEscrow).toMatchObject({ amount: 3000, totalPaid: 3390, carWashFee: 300, deliveryFee: 0 });
 
     await db.doc('users/renter').update({ tyxBalance: 20000 });
-    const delivered = await vehicleReq(key(), { request: { rentalType: 'deliver', renteeName: 'R' } });
+    const delivered = await vehicleReq(key(), { startDate: clock + 5 * 24 * HOUR, endDate: clock + 8 * 24 * HOUR, request: { rentalType: 'deliver', renteeName: 'R' } });
     expect(delivered.deliveryFee).toBe(200);
     expect(delivered.totalPaid).toBe(3590);
     expect(delivered.bookingFee).toBe(90);
-    const mobile = await vehicleReq(key(), { request: { rentalType: 'delivery', renteeName: 'R' } });
+    const mobile = await vehicleReq(key(), { startDate: clock + 10 * 24 * HOUR, endDate: clock + 13 * 24 * HOUR, request: { rentalType: 'delivery', renteeName: 'R' } });
     expect(mobile.deliveryFee).toBe(200);
 
     await db.doc('rentals/v1').update({ carWashFee: 900, deliveryFee: 50 });
@@ -152,7 +152,7 @@ describe('vehicle booking', () => {
     expect(done.payout).toBe(3210);
 
     await db.doc('rentals/v1').update({ carWashFee: -1 });
-    expect((await err(vehicleReq()))?.code).toBe('failed-precondition');
+    expect((await err(vehicleReq(key(), { startDate: clock + 15 * 24 * HOUR, endDate: clock + 18 * 24 * HOUR })))?.code).toBe('failed-precondition');
   });
   it('stamps KYC from the user record, ignoring a client unverified snapshot', async () => {
     await db.doc('users/host').set({ idVerified: true, verificationLevel: 2 }, { merge: true });
@@ -176,7 +176,7 @@ describe('vehicle booking', () => {
     expect(again.replay).toBe(true);
     expect(await bal('renter')).toBe(10000 - 3090);
     expect((await err(bookingRequest(deps(), as('host'), { idempotencyKey: key(), kind: 'vehicle', listingId: 'v1', durationType: 'Daily', multiplier: 1 })))?.code).toBe('failed-precondition');
-    expect((await err(bookingRequest(deps(), as('poor'), { idempotencyKey: key(), kind: 'vehicle', listingId: 'v1', durationType: 'Daily', multiplier: 1 })))?.code).toBe('failed-precondition');
+    expect((await err(bookingRequest(deps(), as('poor'), { idempotencyKey: key(), kind: 'vehicle', listingId: 'v1', durationType: 'Daily', multiplier: 1, startDate: clock + 10 * 24 * HOUR, endDate: clock + 11 * 24 * HOUR })))?.code).toBe('failed-precondition');
     await db.doc('rentals/v1').update({ status: 'Archived' });
     expect((await err(vehicleReq()))?.code).toBe('failed-precondition');
   });
@@ -185,7 +185,7 @@ describe('vehicle booking', () => {
     const r = await vehicleReq(key(), { promoCode: 'SAVE', discountAmount: 99999 });
     expect(r.discount).toBe(40);
     expect(r.totalPaid).toBe(3050);
-    expect((await err(vehicleReq(key(), { promoCode: 'NOPE' })))?.code).toBe('failed-precondition');
+    expect((await err(vehicleReq(key(), { promoCode: 'NOPE', startDate: clock + 5 * 24 * HOUR, endDate: clock + 8 * 24 * HOUR })))?.code).toBe('failed-precondition');
   });
   it('reject / cancelRequest / revoke refund once and only by the right party', async () => {
     const r = await vehicleReq();
@@ -208,7 +208,7 @@ describe('vehicle booking', () => {
     const base = { kind: 'vehicle', listingId: 'v1' };
     expect((await bookingAction(deps(), as('host'), { ...base, requestId: a.requestId, idempotencyKey: key(), action: 'revoke' })).refund).toBe(3090);
     expect(await bal('renter')).toBe(10000);
-    const b = await vehicleReq();
+    const b = await vehicleReq(key(), { startDate: clock + 5 * 24 * HOUR, endDate: clock + 8 * 24 * HOUR });
     await db.doc(`rental_requests/${b.requestId}`).update({ status: 'Approved' });
     expect((await bookingAction(deps(), as('renter'), { ...base, requestId: b.requestId, idempotencyKey: key(), action: 'cancelRequest' })).refund).toBe(3090);
     expect(await bal('renter')).toBe(10000);
@@ -220,7 +220,7 @@ describe('vehicle booking', () => {
     expect((await bookingAction(deps(), as('renter'), { ...base, requestId: a.requestId, idempotencyKey: key(), action: 'cancelActive' })).refund).toBe(3088);
     expect(await bal('renter')).toBe(10000 - 2);
 
-    const b = await vehicleReq();
+    const b = await vehicleReq(key(), { startDate: clock + 5 * 24 * HOUR, endDate: clock + 8 * 24 * HOUR });
     await db.doc(`rental_requests/${b.requestId}`).update({ status: 'Booked' });
     const done = await bookingAction(deps(), as('host'), { ...base, requestId: b.requestId, idempotencyKey: key(), action: 'complete' });
     expect(done.payout).toBe(2910);
@@ -272,6 +272,95 @@ describe('vehicle booking', () => {
   });
 });
 
+const manila = (y: number, m: number, d: number, h: number, min = 0) => Date.UTC(y, m - 1, d, h - 8, min);
+const bookVehicleAt = (start: number, end: number, over: Record<string, unknown> = {}) =>
+  bookingRequest(deps(), as('renter'), { idempotencyKey: key(), kind: 'vehicle', listingId: 'v1', durationType: 'Daily', multiplier: 1, startDate: start, endDate: end, ...over });
+
+describe('rental intervals', () => {
+  const at = (d: number, h: number, min = 0) => manila(2026, 11, d, h, min);
+  beforeEach(seedVehicle);
+
+  it('allows two non-overlapping 8h rentals on the same day and rejects an overlap', async () => {
+    const a = await bookVehicleAt(at(10, 8), at(10, 16));
+    const b = await bookVehicleAt(at(10, 17), at(10, 20));
+    expect(b.requestId).not.toBe(a.requestId);
+    const blocks = (await db.doc('rentals/v1').get()).get('dateBlocks') as Array<Record<string, unknown>>;
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0]).toMatchObject({ state: 'hold', requestId: a.requestId, startAt: at(10, 8), endAt: at(10, 16), expiresAt: clock + 24 * HOUR });
+    const before = await bal('renter');
+    const denied = await err(bookVehicleAt(at(10, 15), at(10, 20)));
+    expect(denied?.code).toBe('failed-precondition');
+    expect(String(denied?.message)).toMatch(/overlap/i);
+    expect(await bal('renter')).toBe(before);
+  });
+
+  it('allows a pickup exactly 1h after a 14:30 return and rejects 15:29', async () => {
+    await bookVehicleAt(at(11, 8), at(11, 14, 30));
+    const before = await bal('renter');
+    const tooSoon = await err(bookVehicleAt(at(11, 15, 29), at(11, 18)));
+    expect(tooSoon?.code).toBe('failed-precondition');
+    expect(await bal('renter')).toBe(before);
+    expect((await bookVehicleAt(at(11, 15, 30), at(11, 20))).ok).toBe(true);
+    // Symmetric: return may land exactly 1h before the 08:00 pickup, not one minute later.
+    const grazes = await err(bookVehicleAt(at(11, 6), at(11, 7, 1)));
+    expect(grazes?.code).toBe('failed-precondition');
+    expect((await bookVehicleAt(at(11, 6), at(11, 7))).ok).toBe(true);
+  });
+
+  it('rejects a pickup at 22:00 Manila and allows 21:59; a return may be later', async () => {
+    expect((await bookVehicleAt(at(12, 21, 59), at(12, 23))).ok).toBe(true);
+    const cutoff = await err(bookVehicleAt(at(13, 22), at(13, 23)));
+    expect(cutoff?.code).toBe('failed-precondition');
+    expect(String(cutoff?.message)).toMatch(/5:00 AM and 10:00 PM/);
+    const beforeOpen = await err(bookVehicleAt(at(14, 4, 59), at(14, 10)));
+    expect(String(beforeOpen?.message)).toMatch(/5:00 AM and 10:00 PM/);
+    expect((await bookVehicleAt(at(14, 5), at(14, 10))).ok).toBe(true);
+  });
+
+  it('rolls a return whose +1h lands at or after 22:00 to the next 05:00 opening', async () => {
+    const back = manila(2026, 11, 15, 21, 30);
+    expect(earliestPickupAfterReturn(back, 60 * 60 * 1000)).toBe(manila(2026, 11, 16, 5));
+    expect(earliestPickupAfterReturn(manila(2026, 11, 11, 14, 30), 60 * 60 * 1000)).toBe(manila(2026, 11, 11, 15, 30));
+    await bookVehicleAt(at(15, 10), at(15, 21, 30));
+    const evening = await err(bookVehicleAt(at(15, 21, 59), at(15, 23)));
+    expect(evening?.code).toBe('failed-precondition');
+    expect(String(evening?.message)).toMatch(/overlap/i);
+    expect((await bookVehicleAt(at(16, 5), at(16, 9))).ok).toBe(true);
+  });
+
+  it('ignores an expired hold and still blocks a live one', async () => {
+    await db.doc('rentals/v1').update({
+      dateBlocks: [{ startAt: at(18, 8), endAt: at(18, 16), state: 'hold', requestId: 'stale', expiresAt: clock - 1 }],
+    });
+    expect((await bookVehicleAt(at(18, 8), at(18, 12))).ok).toBe(true);
+    await db.doc('rentals/v1').update({
+      dateBlocks: [{ startAt: at(19, 8), endAt: at(19, 16), state: 'hold', requestId: 'live', expiresAt: clock + 24 * HOUR }],
+    });
+    const before = await bal('renter');
+    const denied = await err(bookVehicleAt(at(19, 9), at(19, 11)));
+    expect(denied?.code).toBe('failed-precondition');
+    expect(await bal('renter')).toBe(before);
+  });
+
+  it('blocks on an existing Approved, Booked, or Rented request before dateBlocks are backfilled', async () => {
+    await db.doc('rental_requests/legacy').set({ rentalId: 'v1', status: 'Approved', startDate: at(20, 9), endDate: at(20, 12) });
+    expect((await err(bookVehicleAt(at(20, 10), at(20, 11))))?.code).toBe('failed-precondition');
+    await db.doc('rental_requests/legacy').update({ status: 'Booked' });
+    expect((await err(bookVehicleAt(at(20, 10), at(20, 11))))?.code).toBe('failed-precondition');
+    await db.doc('rental_requests/legacy').update({ status: 'Rented' });
+    expect((await err(bookVehicleAt(at(20, 10), at(20, 11))))?.code).toBe('failed-precondition');
+    await db.doc('rental_requests/legacy').update({ status: 'Cancelled' });
+    expect((await bookVehicleAt(at(20, 10), at(20, 11))).ok).toBe(true);
+  });
+
+  it('a per-listing turnaroundMs of 0 allows back-to-back vehicle times', async () => {
+    await db.doc('rentals/v1').update({ turnaroundMs: 0 });
+    await bookVehicleAt(at(21, 8), at(21, 12));
+    expect((await bookVehicleAt(at(21, 12), at(21, 16))).ok).toBe(true);
+    expect((await err(bookVehicleAt(at(21, 11, 59), at(21, 15))))?.code).toBe('failed-precondition');
+  });
+});
+
 describe('property booking', () => {
   beforeEach(async () => { await seedProperty(); await db.doc('users/renter').update({ tyxBalance: 30000 }); });
   const pr = (k = key()) => bookingRequest(deps(), as('renter'), { idempotencyKey: k, kind: 'property', listingId: 'p1', durationType: 'Daily', multiplier: 8, startDate: clock, endDate: clock + 8 * 24 * HOUR, request: { title: 'x' }, baseRentAmount: 1, securityDepositAmount: 0 });
@@ -286,6 +375,28 @@ describe('property booking', () => {
     expect(done.deposit).toBe(3000);
     expect(await bal('host')).toBe(13020);
     expect(await bal('renter')).toBe(30000 - 17420 + 3000);
+  });
+
+  const bookPropertyAt = (start: number, end: number) =>
+    bookingRequest(deps(), as('renter'), { idempotencyKey: key(), kind: 'property', listingId: 'p1', durationType: 'Daily', multiplier: 1, startDate: start, endDate: end, request: { title: 'x' } });
+
+  it('blocks the checkout day and allows the next Manila day', async () => {
+    await bookPropertyAt(manila(2026, 1, 20, 10), manila(2026, 1, 22, 10));
+    const sameDay = await err(bookPropertyAt(manila(2026, 1, 22, 15), manila(2026, 1, 23, 10)));
+    expect(sameDay?.code).toBe('failed-precondition');
+    expect(String(sameDay?.message)).toMatch(/overlap/i);
+    expect((await bookPropertyAt(manila(2026, 1, 23, 10), manila(2026, 1, 24, 10))).ok).toBe(true);
+  });
+
+  it('maps property days in Asia/Manila, not UTC', async () => {
+    // 16:30Z is 00:30 the next calendar day in Manila.
+    await bookPropertyAt(Date.parse('2026-01-15T16:30:00.000Z'), Date.parse('2026-01-16T02:00:00.000Z'));
+    // Jan 15 Manila only (02:00Z–10:00Z) sits on the UTC day of the check-in instant and must still be free.
+    expect((await bookPropertyAt(Date.parse('2026-01-15T02:00:00.000Z'), Date.parse('2026-01-15T10:00:00.000Z'))).ok).toBe(true);
+    // 15:00Z is 23:00 Manila on Jan 15; 16:30Z is 00:30 Jan 16, so the checkout day overlaps.
+    const cross = await err(bookPropertyAt(Date.parse('2026-01-15T15:00:00.000Z'), Date.parse('2026-01-15T16:30:00.000Z')));
+    expect(cross?.code).toBe('failed-precondition');
+    expect(String(cross?.message)).toMatch(/overlap/i);
   });
 });
 

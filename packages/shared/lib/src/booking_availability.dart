@@ -37,6 +37,7 @@ class BookingDateRange {
     return s == 'pending' ||
         s == 'approved' ||
         s == 'booked' ||
+        s == 'rented' ||
         s == 'active' ||
         s == 'ongoing' ||
         s == 'awaiting signature' ||
@@ -44,6 +45,23 @@ class BookingDateRange {
         s == 'on the way to rentee' ||
         s == 'returning';
   }
+}
+
+/// Vehicle pickups may start in [vehiclePickupOpenHour, vehiclePickupCutoffHour).
+/// The server enforces the same window in Asia/Manila.
+const int vehiclePickupOpenHour = 5;
+const int vehiclePickupCutoffHour = 22;
+
+bool isVehiclePickupHourAllowed(int hour) =>
+    hour >= vehiclePickupOpenHour && hour < vehiclePickupCutoffHour;
+
+/// Moves [t] onto an allowed pickup hour. Keeps the clock time when the hour is already inside the window.
+DateTime clampVehiclePickup(DateTime t) {
+  if (isVehiclePickupHourAllowed(t.hour)) return t;
+  if (t.hour < vehiclePickupOpenHour) {
+    return DateTime(t.year, t.month, t.day, vehiclePickupOpenHour, t.minute);
+  }
+  return DateTime(t.year, t.month, t.day + 1, vehiclePickupOpenHour, t.minute);
 }
 
 /// Helper methods for determining date-based booking availability and preventing overlaps.

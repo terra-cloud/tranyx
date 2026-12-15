@@ -178,6 +178,10 @@ void main() {
       );
 
       expect(pendingBooking.isConfirmedBooking, isTrue);
+      expect(
+        const BookingDateRange(id: 'rented', startMs: 1, endMs: 2, status: 'Rented').isConfirmedBooking,
+        isTrue,
+      );
 
       final ranges = [pendingBooking];
       // Sept 10 to 15 must be unavailable
