@@ -172,6 +172,11 @@
         && request.resource.data.get('status', '') == 'Approved';
     }
 
+    // Request dates are written by bookingRequest and rentalExtension. Clients cannot move them.
+    function clientMovesRequestDates() {
+      return resource != null && request.resource.data.diff(resource.data).affectedKeys().hasAny(['startDate', 'endDate']);
+    }
+
     function requestPartyUpdateOk(escrowPath) {
       let before = resource.data;
       let after = request.resource.data;
@@ -185,7 +190,7 @@
         && !changed.hasAny(['renteeId', 'renterId', 'hostId', 'bookingFee', 'discountAmount', 'promoCode',
                             'securityDepositAmount', 'baseRentAmount', 'hostCommissionRate', 'customerPlatformFeeAmount',
                             'customerPlatformFeeRate', 'totalCustomerPaid', 'escrowStatus', 'refundAmount', 'createdAt',
-                            'carWashFee', 'deliveryFee'])
+                            'carWashFee', 'deliveryFee', 'startDate', 'endDate'])
         && (!changed.hasAny(['status']) || (
           (after.status == 'Booked' && isRentee && before.status in ['Approved', 'Awaiting Signature']) ||
           (after.status in closing && !escrowHeld && !(before.status in closing)) ||
@@ -200,7 +205,7 @@
       allow read: if isClaimStaff() || (resource != null && isBookingRequestParty(resource.data)) || (resource != null && partnerCoversArea(resource.data.get('areaKey', '')));
       // Created / deleted only by the bookingRequest callable (Admin SDK) or staff.
       allow create, delete: if isAdminOrStaff();
-      allow update: if !clientPromotesPending() && ((isActiveUser() && requestPartyUpdateOk(/databases/$(database)/documents/rental_escrows/$(requestId))) || isAdminOrStaff());
+      allow update: if !clientPromotesPending() && !clientMovesRequestDates() && ((isActiveUser() && requestPartyUpdateOk(/databases/$(database)/documents/rental_escrows/$(requestId))) || isAdminOrStaff());
     }
 
     // Rental Extensions Collection

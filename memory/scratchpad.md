@@ -16,7 +16,8 @@
 - Vehicle hold is the real [startAt, endAt). Grace is 1h (listing.turnaroundMs overrides, no UI). Pickups are [05:00, 22:00) Manila. If return+1h is at/after 22:00, the next pickup is the next 05:00.
 - Property hold is check-in midnight through the midnight after the checkout day. No hour buffer.
 - dateBlocks is server-only. bookingAction drops the matching requestId on reject, revoke, cancelRequest, and cancelActive, and on property completion. A vehicle completion trims endAt to the actual return when that is earlier, and marks the block booked so the 1h grace still applies.
-- Host approve is bookingAction approve and only the listing owner (hostId) can call it. Staff cannot approve a rental. It requires a live hold, refuses booked/blocked overlaps, converts the hold to booked with no expiry, refunds overlapping pending requests, and writes listing startDate/endDate. Clients cannot set Pending to Approved. Extension endAt and backfill are later.
+- Host approve is bookingAction approve and only the listing owner (hostId) can call it. Staff cannot approve a rental. It requires a live hold, refuses booked/blocked overlaps, converts the hold to booked with no expiry, refunds overlapping pending requests, and writes listing startDate/endDate. Clients cannot set Pending to Approved.
+- rentalExtension checks the new return, plus the 1h vehicle grace, against other blocks and moves endAt only when it fits. The 05:00-22:00 window does not apply to returns. A late vehicle completion extends endAt to the actual return and sets scheduleConflict when that overlaps a following booking. It does not cancel that booking. Clients cannot change request startDate or endDate.
 - Web already shows CloudFunctionException.message on the booking modal. Mobile snackbar shows that message.
 
 ## 2026-12-14 city partner areas

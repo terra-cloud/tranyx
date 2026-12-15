@@ -172,6 +172,53 @@ function bookedBlock(block: Doc, stay: { startAt: number; endAt: number }): Doc 
   return next;
 }
 
+function blockSpan(listing: Doc, requestId: string): { startAt: number; endAt: number } | null {
+  const blocks = Array.isArray(listing.dateBlocks) ? listing.dateBlocks as Doc[] : [];
+  const mine = blocks.find((b) => b && String(b.requestId ?? '') === requestId);
+  if (!mine) return null;
+  const startAt = instantOf(mine.startAt);
+  const endAt = instantOf(mine.endAt);
+  return endAt > startAt ? { startAt, endAt } : null;
+}
+
+/** True when [startAt, endAt) plus the vehicle grace runs into another live block. Returns are not limited by the pickup window. */
+function extendedReturnCollides(listing: Doc, requestId: string, startAt: number, endAt: number, now: number): boolean {
+  const blocks = Array.isArray(listing.dateBlocks) ? listing.dateBlocks as Doc[] : [];
+  const occ = occupiedWindow('vehicle', startAt, endAt, turnaroundMs('vehicle', listing));
+  for (const other of blocks) {
+    if (!other || String(other.requestId ?? '') === requestId) continue;
+    if (String(other.state ?? '').toLowerCase() === 'hold') {
+      const exp = instantOf(other.expiresAt);
+      if (exp > 0 && exp <= now) continue;
+    }
+    const oStart = instantOf(other.startAt);
+    const oEnd = instantOf(other.endAt);
+    if (oEnd > oStart && intervalsOverlap(occ.start, occ.end, oStart, oEnd)) return true;
+  }
+  return false;
+}
+
+function withBlockEnd(blocks: unknown, requestId: string, newEnd: number): Doc[] | null {
+  const list = Array.isArray(blocks) ? blocks as Doc[] : [];
+  if (!list.some((b) => b && String(b.requestId ?? '') === requestId)) return null;
+  return list.map((b) => (!b || String(b.requestId ?? '') !== requestId ? b : { ...b, endAt: newEnd }));
+}
+
+/** Early return trims. A late return extends endAt and reports when the grace now overlaps a following block. */
+function applyVehicleReturn(raw: unknown, listing: Doc, requestId: string, actualReturn: number): { blocks: Doc[] | null; scheduleConflict: boolean } {
+  const list = Array.isArray(raw) ? raw as Doc[] : [];
+  const idx = list.findIndex((b) => b && String(b.requestId ?? '') === requestId);
+  if (idx < 0) return { blocks: null, scheduleConflict: false };
+  const block = list[idx];
+  const end = instantOf(block.endAt);
+  const start = instantOf(block.startAt);
+  if (!(actualReturn > 0) || actualReturn === end) return { blocks: null, scheduleConflict: false };
+  const updated = { ...block, endAt: actualReturn, state: 'booked' };
+  const blocks = list.map((b, i) => (i === idx ? updated : b));
+  const scheduleConflict = actualReturn > end && start > 0 && extendedReturnCollides(listing, requestId, start, actualReturn, actualReturn);
+  return { blocks, scheduleConflict };
+}
+
 /** Government ID accepted. Matches the profile KYC card: users.idVerified, level 2, or an approved submission. */
 export function kycBadge(user: Doc | undefined, kyc: Doc | undefined): { verified: boolean; status: string; tier: string } {
   const idStatus = String(kyc?.idVerification?.status ?? '').toLowerCase();
@@ -746,15 +793,26 @@ export async function bookingAction(deps: MoneyDeps, auth: CallerAuth | undefine
       notify(tx, db, renteeId, now, refundTitle, `₱${refund.toFixed(2)} was refunded to your wallet.`, requestId.slice(-6));
     }
 
+    let scheduleConflict = false;
     if (listingRef && listingSnap?.exists) {
-      const nextBlocks = settleDateBlocks(listingSnap.get('dateBlocks'), requestId, action, kind, now);
+      let nextBlocks: Doc[] | null = null;
+      if (action === 'complete' && kind === 'vehicle') {
+        const applied = applyVehicleReturn(listingSnap.get('dateBlocks'), listingSnap.data() as Doc, requestId, now);
+        nextBlocks = applied.blocks;
+        scheduleConflict = applied.scheduleConflict;
+        if (scheduleConflict) {
+          console.warn(JSON.stringify({ op: 'lateReturnOverlap', requestId, listingId: resolvedListing, returnAt: now }));
+        }
+      } else {
+        nextBlocks = settleDateBlocks(listingSnap.get('dateBlocks'), requestId, action, kind, now);
+      }
       if (nextBlocks) tx.set(listingRef, { dateBlocks: nextBlocks }, { merge: true });
     }
     tx.set(r.escrow, escPatch, { merge: true });
     if (r.mirror) tx.set(r.mirror, escPatch, { merge: true });
     if (reqSnap.exists) tx.update(r.request, patchReq);
     w.flush();
-    const result = { ok: true, status: escPatch.status, refund, payout, commission, rate, deposit: action === 'complete' ? deposit : 0 };
+    const result = { ok: true, status: escPatch.status, refund, payout, commission, rate, deposit: action === 'complete' ? deposit : 0, ...(scheduleConflict ? { scheduleConflict: true } : {}) };
     writeOp(tx, db, uid, key, `booking:${action}`, result, now);
     return result;
   });
@@ -792,12 +850,22 @@ export async function rentalExtension(deps: MoneyDeps, auth: CallerAuth | undefi
     if (action === 'request' || action === 'autoApprove') {
       const requestId = parseId(d.requestId, 'requestId');
       const rentalId = parseId(d.rentalId, 'rentalId');
-      const [escSnap, rentalSnap] = await Promise.all([tx.get(db.doc(`rental_escrows/${requestId}`)), tx.get(db.doc(`rentals/${rentalId}`))]);
+      const reqRef = db.doc(`rental_requests/${requestId}`);
+      const [escSnap, rentalSnap, reqSnap] = await Promise.all([
+        tx.get(db.doc(`rental_escrows/${requestId}`)), tx.get(db.doc(`rentals/${rentalId}`)), tx.get(reqRef),
+      ]);
       await w.load(uid);
       if (!escSnap.exists || !rentalSnap.exists) throw new HttpsError('failed-precondition', 'No active booking found.');
       const e = escSnap.data() as Doc;
       if (e.status !== 'Held' || e.renteeId !== uid) throw new HttpsError('failed-precondition', 'You have no active booking to extend.');
-      const fee = round2(extensionRatePerHour(rentalSnap.data() as Doc) * hours);
+      const rental = rentalSnap.data() as Doc;
+      const span = blockSpan(rental, requestId);
+      const currentEnd = span?.endAt || instantOf(reqSnap.get('endDate'));
+      const newEnd = currentEnd + hours * 3_600_000;
+      if (span && extendedReturnCollides(rental, requestId, span.startAt, newEnd, now)) {
+        throw new HttpsError('failed-precondition', 'This extension overlaps another booking.');
+      }
+      const fee = round2(extensionRatePerHour(rental) * hours);
       w.debit(uid, fee);
       const extId = `ext_${key}`;
       ledger(tx, db, `bk_vehicle_${extId}_hold`, uid, now, {
@@ -808,6 +876,12 @@ export async function rentalExtension(deps: MoneyDeps, auth: CallerAuth | undefi
         const bump = { amount: round2(numOf(e.amount) + fee), totalPaid: round2(numOf(e.totalPaid, numOf(e.amount) + numOf(e.bookingFee)) + fee), updatedAt: now };
         tx.set(db.doc(`rental_escrows/${requestId}`), bump, { merge: true });
         if (rentalId !== requestId) tx.set(db.doc(`rental_escrows/${rentalId}`), bump, { merge: true });
+        const moved = currentEnd > 0 ? withBlockEnd(rental.dateBlocks, requestId, newEnd) : null;
+        const listingPatch: Doc = {};
+        if (moved) listingPatch.dateBlocks = moved;
+        if (currentEnd > 0) listingPatch.endDate = newEnd;
+        if (Object.keys(listingPatch).length) tx.set(rentalSnap.ref, listingPatch, { merge: true });
+        if (reqSnap.exists && currentEnd > 0) tx.update(reqRef, { endDate: newEnd });
       } else {
         tx.create(db.doc(`rental_extensions/${extId}`), {
           id: extId, rentalId, requestId, renteeId: uid, hostId: e.hostId ?? '', extendHours: hours, fee, status: 'Pending', createdAt: now,
@@ -839,11 +913,29 @@ export async function rentalExtension(deps: MoneyDeps, auth: CallerAuth | undefi
     const rentalId = String(x.rentalId ?? '');
     if (action === 'approve') {
       const mainSnap = requestId ? await tx.get(db.doc(`rental_escrows/${requestId}`)) : null;
+      const rentalSnap = rentalId ? await tx.get(db.doc(`rentals/${rentalId}`)) : null;
+      const reqRef = requestId ? db.doc(`rental_requests/${requestId}`) : null;
+      const reqSnap = reqRef ? await tx.get(reqRef) : null;
       if (!mainSnap?.exists || mainSnap.get('status') !== 'Held') throw new HttpsError('failed-precondition', 'The booking is no longer active.');
+      const rental = (rentalSnap?.exists ? rentalSnap.data() : {}) as Doc;
+      const span = blockSpan(rental, requestId);
+      const currentEnd = span?.endAt || instantOf(reqSnap?.get('endDate'));
+      const extendHours = Math.floor(numOf(x.extendHours));
+      const newEnd = currentEnd + extendHours * 3_600_000;
+      if (span && extendedReturnCollides(rental, requestId, span.startAt, newEnd, now)) {
+        throw new HttpsError('failed-precondition', 'This extension overlaps another booking.');
+      }
       const m = mainSnap.data() as Doc;
       const bump = { amount: round2(numOf(m.amount) + fee), totalPaid: round2(numOf(m.totalPaid, numOf(m.amount) + numOf(m.bookingFee)) + fee), updatedAt: now };
       tx.set(db.doc(`rental_escrows/${requestId}`), bump, { merge: true });
       if (rentalId && rentalId !== requestId) tx.set(db.doc(`rental_escrows/${rentalId}`), bump, { merge: true });
+      if (rentalSnap?.exists && currentEnd > 0) {
+        const moved = withBlockEnd(rental.dateBlocks, requestId, newEnd);
+        const listingPatch: Doc = { endDate: newEnd };
+        if (moved) listingPatch.dateBlocks = moved;
+        tx.set(rentalSnap.ref, listingPatch, { merge: true });
+      }
+      if (reqSnap?.exists && reqRef && currentEnd > 0) tx.update(reqRef, { endDate: newEnd });
       tx.update(extRef, { status: 'Approved', approvedAt: now });
       tx.update(extEscSnap.ref, { status: 'Merged', mergedAt: now });
       const result = { ok: true, extensionId, fee, status: 'Approved', extendHours: numOf(x.extendHours) };

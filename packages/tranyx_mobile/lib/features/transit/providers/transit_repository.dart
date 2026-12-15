@@ -2084,7 +2084,6 @@ class TransitRepository {
     if (extData['status'] != 'Pending') throw Exception('Extension already processed.');
 
     final rentalId = extData['rentalId'] as String;
-    final extendHours = (extData['extendHours'] as num).toInt();
 
     final rentalDoc = await _firestore.collection('rentals').doc(rentalId).get();
     if (!rentalDoc.exists) throw Exception('Rental listing not found.');
@@ -2093,15 +2092,8 @@ class TransitRepository {
     final approved = await _money('rentalExtension', {'action': 'approve', 'extensionId': extensionId});
     final fee = (approved['fee'] as num?)?.toDouble() ?? (extData['fee'] as num).toDouble();
 
-    // 3. Update rental endDate and totalCost
-    final currentEndMs = rentalData['endDate'] as int? ?? DateTime.now().millisecondsSinceEpoch;
     final currentCost = (rentalData['totalCost'] as num? ?? 0.0).toDouble();
-    final newEndDate = DateTime.fromMillisecondsSinceEpoch(currentEndMs).add(Duration(hours: extendHours));
-
-    await _firestore.collection('rentals').doc(rentalId).update({
-      'endDate': newEndDate.millisecondsSinceEpoch,
-      'totalCost': currentCost + fee,
-    });
+    await _firestore.collection('rentals').doc(rentalId).update({ 'totalCost': currentCost + fee });
 
     final resolvedReqId = extData['requestId'] as String? ?? rentalData['currentRequestId'] as String?;
     if (resolvedReqId != null && resolvedReqId.isNotEmpty) {
@@ -2109,10 +2101,7 @@ class TransitRepository {
       final reqDoc = await reqRef.get();
       if (reqDoc.exists) {
         final reqCost = (reqDoc.data()?['totalCost'] as num? ?? 0.0).toDouble();
-        await reqRef.update({
-          'endDate': newEndDate.millisecondsSinceEpoch,
-          'totalCost': reqCost + fee,
-        });
+        await reqRef.update({ 'totalCost': reqCost + fee });
       }
     }
   }
