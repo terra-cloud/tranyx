@@ -124,6 +124,9 @@ class _RentalDetailsModalState extends State<RentalDetailsModalComponent> {
         0.0;
     final dailyRate = (data['priceDaily'] as num?)?.toDouble() ?? (listingVehicle['priceDaily'] as num?)?.toDouble();
     final monthlyRate = (data['priceMonthly'] as num?)?.toDouble() ?? (listingProperty['priceMonthly'] as num?)?.toDouble();
+    // Booked amounts live on the request. A later edit of the listing does not change them.
+    final carWashFee = VehiclePricingRules.readAddonFee(data['carWashFee']);
+    final deliveryFee = VehiclePricingRules.readAddonFee(data['deliveryFee']);
 
     // Schedule Timestamps
     final startMs = (data['startDate'] as num?)?.toInt() ?? (listingVehicle['startDate'] as num?)?.toInt();
@@ -253,6 +256,8 @@ class _RentalDetailsModalState extends State<RentalDetailsModalComponent> {
                 depositAmount: depositAmount,
                 dailyRate: dailyRate,
                 monthlyRate: monthlyRate,
+                carWashFee: carWashFee,
+                deliveryFee: deliveryFee,
                 durationStr: durationStr,
                 isProp: isProp,
                 isDark: isDark,
@@ -641,6 +646,8 @@ class _RentalDetailsModalState extends State<RentalDetailsModalComponent> {
     required double depositAmount,
     required double? dailyRate,
     required double? monthlyRate,
+    required double carWashFee,
+    required double deliveryFee,
     required String durationStr,
     required bool isProp,
     required bool isDark,
@@ -668,7 +675,9 @@ class _RentalDetailsModalState extends State<RentalDetailsModalComponent> {
           classes:
               'grid grid-cols-2 md:grid-cols-4 gap-3 p-4 rounded-xl ${isDark ? "bg-zinc-900/60 border border-zinc-800" : "bg-zinc-50 border border-zinc-200"}',
           [
-            _financialCol('Rental Rate', dailyRate != null ? '₱${dailyRate.toStringAsFixed(0)} / day' : (monthlyRate != null ? '₱${monthlyRate.toStringAsFixed(0)} / mo' : 'Standard Rate'), isDark),
+            _financialCol(isProp ? 'Rental Rate' : 'Daily Rental Rate', dailyRate != null ? '₱${dailyRate.toStringAsFixed(0)} / day' : (monthlyRate != null ? '₱${monthlyRate.toStringAsFixed(0)} / mo' : 'Standard Rate'), isDark),
+            if (!isProp && carWashFee > 0) _financialCol('Car Wash Fee', '₱${carWashFee.toStringAsFixed(0)}', isDark),
+            if (!isProp && deliveryFee > 0) _financialCol('Delivery Fee', '₱${deliveryFee.toStringAsFixed(0)}', isDark),
             _financialCol('Duration', durationStr, isDark),
             _financialCol('Security Deposit', depositAmount > 0 ? '₱${depositAmount.toStringAsFixed(0)}' : '₱0 (Waived)', isDark, highlight: true),
             _financialCol('Total Locked Amount', '₱${totalAmount.toStringAsFixed(0)}', isDark, isTotal: true),

@@ -483,7 +483,11 @@ class _BookingWizardSheetState extends ConsumerState<BookingWizardSheet> {
 
     final discountAmount = promoResult.discountAmount;
     final bookingFee = promoResult.finalPlatformFee;
-    final totalRequired = promoResult.finalCustomerAmount;
+    final carWashFee = widget.isProperty ? 0.0 : VehiclePricingRules.readAddonFee(widget.item['carWashFee']);
+    final deliveryFee = !widget.isProperty && (_rentalType == 'delivery' || _rentalType == 'deliver')
+        ? VehiclePricingRules.readAddonFee(widget.item['deliveryFee'])
+        : 0.0;
+    final totalRequired = promoResult.finalCustomerAmount + carWashFee + deliveryFee;
     final balance = userProfile.tyxBalance;
     final hasEnoughBalance = balance >= totalRequired;
 
@@ -630,6 +634,26 @@ class _BookingWizardSheetState extends ConsumerState<BookingWizardSheet> {
                                 ),
                             ],
                     ),
+                    if (!widget.isProperty &&
+                        (VehiclePricingRules.readAddonFee(widget.item['carWashFee']) > 0 ||
+                            VehiclePricingRules.readAddonFee(widget.item['deliveryFee']) > 0)) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        [
+                          'Daily Rental Rate ₱${((widget.item['priceDaily'] as num?)?.toDouble() ?? 0).toStringAsFixed(0)}',
+                          if (VehiclePricingRules.readAddonFee(widget.item['carWashFee']) > 0)
+                            'Car Wash Fee ₱${VehiclePricingRules.readAddonFee(widget.item['carWashFee']).toStringAsFixed(0)}',
+                          if (VehiclePricingRules.readAddonFee(widget.item['deliveryFee']) > 0)
+                            'Delivery Fee ₱${VehiclePricingRules.readAddonFee(widget.item['deliveryFee']).toStringAsFixed(0)}',
+                        ].join(' · '),
+                        style: TextStyle(fontSize: 12, color: isDarkMode ? Colors.white70 : Colors.black87),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Car wash is added to every booking. Delivery is added only if you choose doorstep delivery.',
+                        style: TextStyle(fontSize: 11, color: isDarkMode ? Colors.white54 : Colors.black54),
+                      ),
+                    ],
                     const SizedBox(height: 16),
 
                     // Multiplier
@@ -1043,7 +1067,9 @@ class _BookingWizardSheetState extends ConsumerState<BookingWizardSheet> {
                                 ),
                                 child: Center(
                                   child: Text(
-                                    'Doorstep',
+                                    VehiclePricingRules.readAddonFee(widget.item['deliveryFee']) > 0
+                                        ? 'Doorstep · ₱${VehiclePricingRules.readAddonFee(widget.item['deliveryFee']).toStringAsFixed(0)}'
+                                        : 'Doorstep',
                                     style: TextStyle(
                                       color: _rentalType == 'delivery'
                                           ? Colors.white
@@ -1247,6 +1273,26 @@ class _BookingWizardSheetState extends ConsumerState<BookingWizardSheet> {
                               ],
                             ),
                           ],
+                          if (carWashFee > 0) ...[
+                            const SizedBox(height: 8),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                const Text('Car Wash Fee'),
+                                Text('₱ ${carWashFee.toStringAsFixed(2)}'),
+                              ],
+                            ),
+                          ],
+                          if (deliveryFee > 0) ...[
+                            const SizedBox(height: 8),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                const Text('Delivery Fee'),
+                                Text('₱ ${deliveryFee.toStringAsFixed(2)}'),
+                              ],
+                            ),
+                          ],
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
@@ -1314,7 +1360,7 @@ class _BookingWizardSheetState extends ConsumerState<BookingWizardSheet> {
                                 style: TextStyle(fontSize: 11, color: Colors.grey),
                               ),
                               Text(
-                                '₱ ${baseTotal.toStringAsFixed(2)}',
+                                '₱ ${(baseTotal + carWashFee + deliveryFee).toStringAsFixed(2)}',
                                 style: const TextStyle(
                                   fontSize: 11,
                                   fontWeight: FontWeight.bold,

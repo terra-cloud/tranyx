@@ -69,6 +69,8 @@ class _ListingWizardSheetState extends ConsumerState<ListingWizardSheet> {
   final _price12hController = TextEditingController();
   final _priceWeeklyController = TextEditingController();
   final _priceMonthlyController = TextEditingController();
+  final _carWashFeeController = TextEditingController();
+  final _deliveryFeeController = TextEditingController();
   final _extensionPenaltyController = TextEditingController();
   final _addressController = TextEditingController();
 
@@ -171,6 +173,10 @@ class _ListingWizardSheetState extends ConsumerState<ListingWizardSheet> {
         _price12hController.text = hourly12 > 0 ? hourly12.toStringAsFixed(0) : '';
         _priceWeeklyController.text = weekly > 0 ? weekly.toStringAsFixed(0) : '';
         _priceMonthlyController.text = monthly > 0 ? monthly.toStringAsFixed(0) : '';
+        final wash = VehiclePricingRules.readAddonFee(item['carWashFee']);
+        final deliveryFee = VehiclePricingRules.readAddonFee(item['deliveryFee']);
+        _carWashFeeController.text = wash > 0 ? wash.toStringAsFixed(0) : '';
+        _deliveryFeeController.text = deliveryFee > 0 ? deliveryFee.toStringAsFixed(0) : '';
         _extensionPenaltyController.text =
             extPenalty > 0 ? extPenalty.toStringAsFixed(0) : '';
         _addressController.text =
@@ -233,6 +239,8 @@ class _ListingWizardSheetState extends ConsumerState<ListingWizardSheet> {
     _price12hController.dispose();
     _priceWeeklyController.dispose();
     _priceMonthlyController.dispose();
+    _carWashFeeController.dispose();
+    _deliveryFeeController.dispose();
     _extensionPenaltyController.dispose();
     _addressController.dispose();
     _driverDailyPriceController.dispose();
@@ -403,6 +411,12 @@ class _ListingWizardSheetState extends ConsumerState<ListingWizardSheet> {
         setState(() => _error = pricingResult.errorMessage);
         return false;
       }
+      final addonError = VehiclePricingRules.addonFeeError('Car Wash Fee', _carWashFeeController.text) ??
+          VehiclePricingRules.addonFeeError('Delivery Fee', _deliveryFeeController.text);
+      if (addonError != null) {
+        setState(() => _error = addonError);
+        return false;
+      }
 
       if (_addressController.text.trim().isEmpty) {
         setState(() => _error = 'Please enter the vehicle pickup address.');
@@ -551,6 +565,15 @@ class _ListingWizardSheetState extends ConsumerState<ListingWizardSheet> {
           });
           return;
         }
+        final addonError = VehiclePricingRules.addonFeeError('Car Wash Fee', _carWashFeeController.text) ??
+            VehiclePricingRules.addonFeeError('Delivery Fee', _deliveryFeeController.text);
+        if (addonError != null) {
+          setState(() {
+            _isProcessing = false;
+            _error = addonError;
+          });
+          return;
+        }
 
         final extPenalty =
             double.tryParse(_extensionPenaltyController.text.trim()) ??
@@ -606,6 +629,8 @@ class _ListingWizardSheetState extends ConsumerState<ListingWizardSheet> {
               double.tryParse(_driverDailyPriceController.text.trim()) ?? 0.0,
           driverNote: _driverNoteController.text.trim(),
           driverLicenseNumber: _driverLicenseController.text.trim(),
+          carWashFee: VehiclePricingRules.parseAddonFee(_carWashFeeController.text),
+          deliveryFee: VehiclePricingRules.parseAddonFee(_deliveryFeeController.text),
         );
 
         final mapData = rental.toMap();
@@ -1445,6 +1470,30 @@ class _ListingWizardSheetState extends ConsumerState<ListingWizardSheet> {
                               ],
                             );
                           },
+                        ),
+                        const SizedBox(height: 16),
+                        UIHelpers.buildTextField(
+                          Icons.local_car_wash_outlined,
+                          "Car Wash Fee (Optional, ₱)",
+                          isDarkMode,
+                          controller: _carWashFeeController,
+                          keyboardType: TextInputType.number,
+                        ),
+                        const SizedBox(height: 12),
+                        UIHelpers.buildTextField(
+                          Icons.local_shipping_outlined,
+                          "Delivery Fee (Optional, ₱)",
+                          isDarkMode,
+                          controller: _deliveryFeeController,
+                          keyboardType: TextInputType.number,
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          'Leave blank or 0 if you do not charge it. Car wash is added to every booking. Delivery is added only when the renter chooses delivery.',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: isDarkMode ? Colors.white54 : Colors.black54,
+                          ),
                         ),
                         const SizedBox(height: 16),
                         UIHelpers.buildTextField(

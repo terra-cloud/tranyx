@@ -4,7 +4,7 @@ import {
   ledger, notify, numOf, parseId, parseKey, readOp, requireAuth, round2, str, tokenIsStaff, userDocIsStaff, Wallet, writeOp,
   type CallerAuth, type MoneyDeps,
 } from './money';
-import { parsePackage, promoDiscount, propertyFinancials, vehicleBasePrice } from './pricing';
+import { parsePackage, promoDiscount, propertyFinancials, vehicleAddonFees, vehicleBasePrice, wantsVehicleDelivery } from './pricing';
 import { areaKeyFromLocation } from './partner';
 
 /**
@@ -74,6 +74,7 @@ const SERVER_OWNED = new Set([
   'totalDays', 'depositType', 'depositValue', 'escrowStatus', 'refundAmount',
   'hostIsVerified', 'hostVerificationStatus', 'hostVerificationTier',
   'renteeIsVerified', 'renteeVerificationStatus', 'renteeVerificationTier',
+  'carWashFee', 'deliveryFee',
 ]);
 
 function clientFields(raw: unknown): Doc {
@@ -139,9 +140,16 @@ export async function bookingRequest(deps: MoneyDeps, auth: CallerAuth | undefin
     let custRate = VEHICLE_BOOKING_FEE_RATE;
     let hostRate = VEHICLE_COMMISSION_RATE;
     let extra: Doc = {};
+    let carWashFee = 0;
+    let deliveryFee = 0;
     if (kind === 'vehicle') {
+      const addons = vehicleAddonFees(l, wantsVehicleDelivery(d));
+      if (!addons) throw new HttpsError('failed-precondition', 'This listing has an invalid car wash or delivery fee.');
+      carWashFee = addons.carWashFee;
+      deliveryFee = addons.deliveryFee;
       base = vehicleBasePrice(l, pkg!, qty, d.hireWithDriver === true);
       if (!(base > 0)) throw new HttpsError('failed-precondition', 'This listing has no valid price.');
+      // 3% stays on the rental base (rate + driver). Wash and delivery are not in that base.
       fee = round2(base * VEHICLE_BOOKING_FEE_RATE);
     } else {
       custRate = numOf(fees.propertyCustomerFeeRate, 0.03);
@@ -172,7 +180,8 @@ export async function bookingRequest(deps: MoneyDeps, auth: CallerAuth | undefin
       discount = dsc;
     }
     const finalFee = round2(Math.max(0, fee - discount));
-    const totalPaid = round2(base + finalFee + deposit);
+    const addonTotal = round2(carWashFee + deliveryFee);
+    const totalPaid = round2(base + addonTotal + finalFee + deposit);
 
     w.debit(uid, totalPaid);
     const { request, escrow } = refs(deps, kind, requestId, listingId);
@@ -204,9 +213,10 @@ export async function bookingRequest(deps: MoneyDeps, auth: CallerAuth | undefin
       hostVerificationTier: hostBadge.tier,
       status: 'Pending',
       createdAt: now,
-      totalCost: kind === 'vehicle' ? base : totalPaid,
+      totalCost: kind === 'vehicle' ? round2(base + addonTotal) : totalPaid,
       bookingFee: finalFee,
       originalCost: base,
+      ...(kind === 'vehicle' ? { carWashFee, deliveryFee } : {}),
       ...(kind === 'property' ? { customerPlatformFeeAmount: finalFee, totalCustomerPaid: totalPaid } : {}),
       ...(kind === 'vehicle' ? { brand: l.brand ?? '', model: l.model ?? '', year: l.year ?? '' } : { title: l.title ?? '' }),
       startDate, endDate,
@@ -217,6 +227,7 @@ export async function bookingRequest(deps: MoneyDeps, auth: CallerAuth | undefin
       requestId, [c.idField]: listingId, renteeId: uid, renterId: uid, hostId, status: 'Held', createdAt: now,
       amount: kind === 'vehicle' ? base : totalPaid,
       baseAmount: base, bookingFee: finalFee, securityDepositAmount: deposit, totalPaid,
+      ...(kind === 'vehicle' ? { carWashFee, deliveryFee } : {}),
       customerPlatformFeeAmount: finalFee, customerPlatformFeeRate: custRate, hostCommissionRate: hostRate,
       ...(kind === 'property' ? { baseRentAmount: base } : {}),
     };
@@ -230,7 +241,7 @@ export async function bookingRequest(deps: MoneyDeps, auth: CallerAuth | undefin
     });
     notify(tx, db, hostId, now, 'Booking Request Received', 'A renter sent a booking request for your listing.', requestId.slice(-6));
     w.flush();
-    const result = { ok: true, requestId, totalPaid, base, bookingFee: finalFee, securityDeposit: deposit, discount, newBalance: w.balance(uid) };
+    const result = { ok: true, requestId, totalPaid, base, bookingFee: finalFee, securityDeposit: deposit, discount, carWashFee, deliveryFee, newBalance: w.balance(uid) };
     writeOp(tx, db, uid, key, 'bookingRequest', result, now);
     return result;
   });
@@ -350,8 +361,10 @@ export async function bookingAction(deps: MoneyDeps, auth: CallerAuth | undefine
       if (CLOSED.includes(reqStatus) || PRE_SIGN.includes(reqStatus)) throw new HttpsError('failed-precondition', 'This booking cannot be completed.');
       if (kind === 'vehicle') {
         rate = VEHICLE_COMMISSION_RATE;
+        // Commission stays on the rental base held in `amount`. Snapshotted wash/delivery pass through in full.
+        const passThrough = round2(numOf(e.carWashFee) + numOf(e.deliveryFee));
         commission = round2(numOf(e.amount) * rate);
-        payout = round2(numOf(e.amount) - commission);
+        payout = round2(numOf(e.amount) - commission + passThrough);
       } else {
         rate = numOf(e.hostCommissionRate, 0.07);
         const baseRent = numOf(e.baseRentAmount, numOf(e.baseAmount));
