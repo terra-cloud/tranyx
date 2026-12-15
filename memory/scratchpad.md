@@ -1,5 +1,10 @@
 # Scratchpad — web redesign Batch A
 
+## 2026-12-15 PSGC codes
+- Listing areaKey is the city PSGC code. provinceCode and barangayCode sit beside it. Barangays load from `/psgc/b/{provinceCode}.json`, keyed by city code. The file is cached when the province is picked.
+- MapLibre plus Nominatim. The city bounding box from Nominatim search limits the camera, suggestions, and pins. No polygon, so the box is rectangular.
+- Street line and coordinates stay in private/location.
+
 ## 2026-12-15 KAN-154 vehicle add-on fees
 - carWashFee is charged on every booking when the host set it. deliveryFee is charged only when the renter chooses delivery (`deliver` on web, `delivery` on mobile).
 - Blank or zero is not charged. The booking function reads the listing, ignores client amounts, and writes the amounts onto the request and escrow.

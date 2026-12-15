@@ -7,6 +7,7 @@ import 'package:web/web.dart' as web;
 import '../tranyx_app.dart';
 import '../../components/ui_helpers.dart';
 import '../../components/map_picker.dart';
+import '../../components/psgc_place_fields.dart';
 import '../../services/web_interop.dart';
 import '../../services/firebase_service.dart';
 import 'contract_viewer.dart';
@@ -288,6 +289,7 @@ class _ListVehicleModalState extends State<ListVehicleModalComponent> {
       if (_imageUrls.length > 3) {
         rentalData['extraPhotos'] = _imageUrls.sublist(3).where((url) => url.isNotEmpty).toList();
       }
+      rentalData.addAll(component.appState.areaCodeFields());
       await component.appState.firestore.createRentalFromMap(rentalData);
 
       // Reload profile & transactions to display balance deduction and transaction log promptly
@@ -365,6 +367,14 @@ class _ListVehicleModalState extends State<ListVehicleModalComponent> {
           setState(() => _error = 'Please provide a driver note.');
           return;
         }
+      }
+      if (component.appState.areaCityCode.isEmpty) {
+        setState(() => _error = 'Choose the province and city for this vehicle.');
+        return;
+      }
+      if (component.appState.areaBarangayRequired && component.appState.areaBarangayCode.isEmpty) {
+        setState(() => _error = 'Choose the barangay for this vehicle.');
+        return;
       }
       if (component.appState.pickupAddress.isEmpty) {
         setState(() => _error = 'Please select and confirm a vehicle location on the map picker.');
@@ -896,6 +906,7 @@ class _ListVehicleModalState extends State<ListVehicleModalComponent> {
                 label(classes: 'block text-sm font-semibold mb-2 ${isDark ? "text-zinc-300" : "text-zinc-700"}', [
                   Component.text('Set Vehicle Pickup Location'),
                 ]),
+                PsgcPlaceFields(state: component.appState),
                 p(classes: 'text-xs ${isDark ? "text-zinc-400" : "text-zinc-500"} mb-3', [
                   Component.text(
                     'Pan the map to the location of your vehicle and click "Confirm Site Location" to set it.',

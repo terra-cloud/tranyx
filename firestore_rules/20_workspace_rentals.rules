@@ -52,7 +52,7 @@
           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
             // Identity & metadata
             'id', 'hostName', 'hostPhotoUrl', 'acceptingBookings', 'status',
-            'isListingFeeWaived', 'listingFeePaid', 'areaKey', 'createdAt', 'updatedAt',
+            'isListingFeeWaived', 'listingFeePaid', 'areaKey', 'provinceCode', 'cityCode', 'barangayCode', 'createdAt', 'updatedAt',
             // Vehicle specs
             'brand', 'model', 'vehicleModel', 'year', 'type', 'vehicleType',
             'plateNumber', 'transmission', 'fuelType', 'seatingCapacity',

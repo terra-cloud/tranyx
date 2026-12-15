@@ -7,6 +7,7 @@ import 'package:web/web.dart' as web;
 import '../tranyx_app.dart';
 import '../../components/ui_helpers.dart';
 import '../../components/map_picker.dart';
+import '../../components/psgc_place_fields.dart';
 import '../../services/web_interop.dart';
 import '../../services/firebase_service.dart';
 import 'contract_viewer.dart';
@@ -382,6 +383,7 @@ class _EditVehicleModalState extends State<EditVehicleModalComponent> {
         updatedRental,
         gpsTrackerId: _gpsTrackerId.trim(),
         extraPhotos: extraPhotosList,
+        area: component.appState.areaCodeFields(),
       );
 
       // Update local state cache and close modal
@@ -950,6 +952,7 @@ class _EditVehicleModalState extends State<EditVehicleModalComponent> {
                   label(classes: 'block text-sm font-semibold mb-2 ${isDark ? "text-zinc-300" : "text-zinc-700"}', [
                     Component.text('Set Vehicle Pickup Location'),
                   ]),
+                  PsgcPlaceFields(state: component.appState),
                   MapPickerComponent(state: component.appState),
                 ]),
               ],
