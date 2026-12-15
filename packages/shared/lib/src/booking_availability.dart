@@ -48,8 +48,8 @@ class BookingDateRange {
 }
 
 /// Vehicle pickups may start in [vehiclePickupOpenHour, vehiclePickupCutoffHour).
-/// 6:00 is a placeholder opening. The server enforces the same window in Asia/Manila.
-const int vehiclePickupOpenHour = 6;
+/// The server enforces the same window in Asia/Manila.
+const int vehiclePickupOpenHour = 5;
 const int vehiclePickupCutoffHour = 21;
 
 bool isVehiclePickupHourAllowed(int hour) =>

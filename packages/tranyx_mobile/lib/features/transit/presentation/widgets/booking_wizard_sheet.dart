@@ -832,7 +832,7 @@ class _BookingWizardSheetState extends ConsumerState<BookingWizardSheet> {
                                       if (!widget.isProperty && !isVehiclePickupHourAllowed(picked.hour)) {
                                         ScaffoldMessenger.of(context).showSnackBar(
                                           const SnackBar(
-                                            content: Text('Vehicle pickup must start between 6:00 AM and 9:00 PM.'),
+                                            content: Text('Vehicle pickup must start between 5:00 AM and 9:00 PM.'),
                                           ),
                                         );
                                         return;

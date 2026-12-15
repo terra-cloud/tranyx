@@ -34,14 +34,14 @@ const CLOSED = ['Rejected', 'Cancelled', 'Completed', 'Refunded'];
 
 // Philippines is UTC+8 year-round (no DST). Wall-clock math stays in this file so a later client can mirror it.
 const MANILA_OFFSET_MS = 8 * 60 * 60 * 1000;
-/** Placeholder opening. Pickups are allowed in [open, cutoff). Zeus has not confirmed 06:00 yet. */
-export const VEHICLE_PICKUP_OPEN_HOUR = 6;
+/** Pickups are allowed in [open, cutoff) Asia/Manila. */
+export const VEHICLE_PICKUP_OPEN_HOUR = 5;
 export const VEHICLE_PICKUP_CUTOFF_HOUR = 21;
 /** Grace after return, and the same gap required before the next pickup. A listing may set turnaroundMs. */
 export const VEHICLE_TURNAROUND_MS = 60 * 60 * 1000;
 export const HOLD_TTL_MS = 24 * 60 * 60 * 1000;
 const OVERLAP_MSG = 'These times overlap an existing booking. Choose a different pickup or return.';
-const PICKUP_WINDOW_MSG = 'Vehicle pickup must start between 6:00 AM and 9:00 PM (Asia/Manila).';
+const PICKUP_WINDOW_MSG = 'Vehicle pickup must start between 5:00 AM and 9:00 PM (Asia/Manila).';
 // Confirmed stays that predate dateBlocks. Pending holds live on the listing; expiry sweep is later.
 const OCCUPIED_REQUEST = new Set([
   'approved', 'rented', 'booked', 'active', 'ongoing',

@@ -311,21 +311,21 @@ describe('rental intervals', () => {
     expect((await bookVehicleAt(at(12, 20, 59), at(12, 23))).ok).toBe(true);
     const cutoff = await err(bookVehicleAt(at(13, 21), at(13, 23)));
     expect(cutoff?.code).toBe('failed-precondition');
-    expect(String(cutoff?.message)).toMatch(/6:00 AM and 9:00 PM/);
-    const beforeOpen = await err(bookVehicleAt(at(14, 5, 59), at(14, 10)));
-    expect(String(beforeOpen?.message)).toMatch(/6:00 AM and 9:00 PM/);
-    expect((await bookVehicleAt(at(14, 6), at(14, 10))).ok).toBe(true);
+    expect(String(cutoff?.message)).toMatch(/5:00 AM and 9:00 PM/);
+    const beforeOpen = await err(bookVehicleAt(at(14, 4, 59), at(14, 10)));
+    expect(String(beforeOpen?.message)).toMatch(/5:00 AM and 9:00 PM/);
+    expect((await bookVehicleAt(at(14, 5), at(14, 10))).ok).toBe(true);
   });
 
-  it('rolls a return whose +1h lands at or after 21:00 to the next 06:00 opening', async () => {
+  it('rolls a return whose +1h lands at or after 21:00 to the next 05:00 opening', async () => {
     const back = manila(2026, 11, 15, 20, 30);
-    expect(earliestPickupAfterReturn(back, 60 * 60 * 1000)).toBe(manila(2026, 11, 16, 6));
+    expect(earliestPickupAfterReturn(back, 60 * 60 * 1000)).toBe(manila(2026, 11, 16, 5));
     expect(earliestPickupAfterReturn(manila(2026, 11, 11, 14, 30), 60 * 60 * 1000)).toBe(manila(2026, 11, 11, 15, 30));
     await bookVehicleAt(at(15, 10), at(15, 20, 30));
     const evening = await err(bookVehicleAt(at(15, 20, 59), at(15, 23)));
     expect(evening?.code).toBe('failed-precondition');
     expect(String(evening?.message)).toMatch(/overlap/i);
-    expect((await bookVehicleAt(at(16, 6), at(16, 9))).ok).toBe(true);
+    expect((await bookVehicleAt(at(16, 5), at(16, 9))).ok).toBe(true);
   });
 
   it('ignores an expired hold and still blocks a live one', async () => {
