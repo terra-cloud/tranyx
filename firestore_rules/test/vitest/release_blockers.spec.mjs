@@ -2,7 +2,7 @@
 import { describe, it } from 'vitest';
 import { assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
 import { doc, getDoc, setDoc, updateDoc, deleteDoc } from 'firebase/firestore';
-import { setupEnv, seed, user, guest, adminClaim, userProfile, job } from './helpers.mjs';
+import { setupEnv, seed, user, guest, adminClaim, userProfile, job, vehicle } from './helpers.mjs';
 
 setupEnv();
 const profiles = { 'users/host': userProfile('host'), 'users/ren': userProfile('ren'), 'users/other': userProfile('other') };
@@ -44,10 +44,12 @@ describe.each([['rental_requests', 'rental_escrows'], ['property_requests', 'pro
     await assertFails(updateDoc(as('other'), { status: 'Approved' }));
     await assertFails(updateDoc(as('other'), { allowChat: true }));
   });
-  it('host approves Pending only; renter cannot approve; no re-approve', async () => {
+  it('nobody, including the host and staff, can promote Pending to Approved from the client', async () => {
     await seedReq();
     await assertFails(updateDoc(as('ren'), { status: 'Approved' }));
-    await assertSucceeds(updateDoc(as('host'), { status: 'Approved', allowChat: true, approvedAt: 5 }));
+    await assertFails(updateDoc(as('host'), { status: 'Approved', allowChat: true, approvedAt: 5 }));
+    await assertFails(updateDoc(doc(adminClaim(), `${col}/r1`), { status: 'Approved', allowChat: true }));
+    await seedReq({ status: 'Approved' });
     await assertFails(updateDoc(as('host'), { status: 'Pending' }));
   });
   it('renter signs (Booked) only after approval, and the host cannot sign for them', async () => {
@@ -76,17 +78,34 @@ describe.each([['rental_requests', 'rental_escrows'], ['property_requests', 'pro
     await seedReq({ status: 'Pending' }, false);
     await assertSucceeds(updateDoc(as('ren'), { status: 'Cancelled', cancelledAt: 5 }));
   });
-  it('money / identity fields are immutable for clients; extension rewrite (endDate, totalCost) works', async () => {
-    await seedReq({ status: 'Booked', endDate: 10 });
+  it('money, identity, and request dates are immutable; echoing the same endDate and a totalCost edit still work', async () => {
+    await seedReq({ status: 'Booked', endDate: 10, startDate: 1 });
     await assertFails(updateDoc(as('ren'), { bookingFee: 0 }));
     await assertFails(updateDoc(as('ren'), { hostId: 'ren' }));
     await assertFails(updateDoc(as('host'), { renteeId: 'host' }));
     await assertFails(updateDoc(as('ren'), { promoCode: 'FREE' }));
-    await assertSucceeds(updateDoc(as('ren'), { endDate: 20, totalCost: 1100 }));
+    await assertFails(updateDoc(as('ren'), { endDate: 20, totalCost: 1100 }));
+    await assertFails(updateDoc(as('host'), { startDate: 2 }));
+    await assertFails(updateDoc(doc(adminClaim(), `${col}/r1`), { endDate: 20 }));
+    await assertSucceeds(updateDoc(as('ren'), { endDate: 10, totalCost: 1100 }));
     await assertSucceeds(updateDoc(as('host'), { status: 'Active' }));
   });
   it('[MUST-ALLOW] staff can still repair any request', async () => {
     await seedReq({ status: 'Booked' });
     await assertSucceeds(updateDoc(doc(adminClaim(), `${col}/r1`), { status: 'Cancelled' }));
+  });
+});
+
+describe('listing dateBlocks stay server-owned', () => {
+  it('a host can edit a listing while dateBlocks is unchanged, and cannot create or change the field', async () => {
+    const blocks = [{ startAt: 10, endAt: 20, state: 'hold', requestId: 'req_hold', expiresAt: 30 }];
+    const { pickupAddress, pickupLat, pickupLng, ...open } = vehicle('host');
+    await seed({ 'users/host': userProfile('host'), 'rentals/r1': { ...open, dateBlocks: blocks } });
+    await assertSucceeds(updateDoc(doc(user('host'), 'rentals/r1'), { description: 'Freshly detailed', updatedAt: 2 }));
+    const read = (await getDoc(doc(user('host'), 'rentals/r1'))).data();
+    await assertSucceeds(setDoc(doc(user('host'), 'rentals/r1'), { ...read, description: 'Detailed again' }, { merge: true }));
+    await assertFails(updateDoc(doc(user('host'), 'rentals/r1'), { dateBlocks: [] }));
+    await assertSucceeds(setDoc(doc(user('host'), 'rentals/newok'), open));
+    await assertFails(setDoc(doc(user('host'), 'rentals/newbad'), { ...open, dateBlocks: blocks }));
   });
 });

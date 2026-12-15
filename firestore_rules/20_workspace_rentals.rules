@@ -37,9 +37,11 @@
       allow read: if !isPartnerToken() || (resource != null && partnerCoversArea(resource.data.get('areaKey', '')));
       allow create: if isActiveUser() && request.resource.data.hostId == request.auth.uid &&
         isValidVehiclePricing(request.resource.data) && vehicleAddonFeesOk(request.resource.data) &&
-        !hasExactListingLocation(request.resource.data);
+        !hasExactListingLocation(request.resource.data) &&
+        !('dateBlocks' in request.resource.data);
       
-      allow update: if !listingUpdateTouchesExactLocation() && (
+      allow update: if !listingUpdateTouchesExactLocation() &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['dateBlocks']) && (
         // 1. Host (Vehicle Owner): Can update vehicle/price details & accept bookings when not actively rented
         (isActiveUser() && resource.data.hostId == request.auth.uid && 
           request.resource.data.hostId == resource.data.hostId &&
@@ -161,9 +163,20 @@
     // (Admin SDK) and bookingAction settles the money from the escrow doc, but it also reads this doc's `status`.
     // A party who could write any status could therefore park a funded booking in a closed state and block the refund
     // or payout. Clients may only: be a party; leave the identity / money fields alone; do the legitimate
-    // transitions (host Pending->Approved, renter ->Booked once approved); and write a closing status
+    // transitions (renter ->Booked once the server has approved); and write a closing status
     // (Rejected / Cancelled / Completed / Refunded) only while NO escrow is held (legacy no-escrow requests).
     // Writes that leave `status` unchanged (e.g. echoing what the callable just set) stay allowed.
+    // Host approve is bookingAction only. Staff client writes cannot promote Pending either.
+    function clientPromotesPending() {
+      return resource != null && resource.data.get('status', '') == 'Pending'
+        && request.resource.data.get('status', '') == 'Approved';
+    }
+
+    // Request dates are written by bookingRequest and rentalExtension. Clients cannot move them.
+    function clientMovesRequestDates() {
+      return resource != null && request.resource.data.diff(resource.data).affectedKeys().hasAny(['startDate', 'endDate']);
+    }
+
     function requestPartyUpdateOk(escrowPath) {
       let before = resource.data;
       let after = request.resource.data;
@@ -177,9 +190,8 @@
         && !changed.hasAny(['renteeId', 'renterId', 'hostId', 'bookingFee', 'discountAmount', 'promoCode',
                             'securityDepositAmount', 'baseRentAmount', 'hostCommissionRate', 'customerPlatformFeeAmount',
                             'customerPlatformFeeRate', 'totalCustomerPaid', 'escrowStatus', 'refundAmount', 'createdAt',
-                            'carWashFee', 'deliveryFee'])
+                            'carWashFee', 'deliveryFee', 'startDate', 'endDate'])
         && (!changed.hasAny(['status']) || (
-          (after.status == 'Approved' && isHost && before.status == 'Pending') ||
           (after.status == 'Booked' && isRentee && before.status in ['Approved', 'Awaiting Signature']) ||
           (after.status in closing && !escrowHeld && !(before.status in closing)) ||
           (!(after.status in closing) && !(after.status in ['Pending', 'Approved', 'Booked']) && !(before.status in closing))
@@ -193,7 +205,7 @@
       allow read: if isClaimStaff() || (resource != null && isBookingRequestParty(resource.data)) || (resource != null && partnerCoversArea(resource.data.get('areaKey', '')));
       // Created / deleted only by the bookingRequest callable (Admin SDK) or staff.
       allow create, delete: if isAdminOrStaff();
-      allow update: if (isActiveUser() && requestPartyUpdateOk(/databases/$(database)/documents/rental_escrows/$(requestId))) || isAdminOrStaff();
+      allow update: if !clientPromotesPending() && !clientMovesRequestDates() && ((isActiveUser() && requestPartyUpdateOk(/databases/$(database)/documents/rental_escrows/$(requestId))) || isAdminOrStaff());
     }
 
     // Rental Extensions Collection

@@ -282,17 +282,14 @@ class _BookVehicleModalState extends State<BookVehicleModalComponent> {
 
   DateTime _calculateNextAvailableStartDate(List<Map<String, dynamic>> approvedRequests) {
     final now = DateTime.now();
-    DateTime candidate = DateTime(now.year, now.month, now.day, now.hour + 1, 0);
-    if (candidate.hour == 0) {
-      candidate = DateTime(now.year, now.month, now.day + 1, 0, 0);
-    }
+    DateTime candidate = clampVehiclePickup(DateTime(now.year, now.month, now.day, now.hour + 1, 0));
 
     // Advance day by day until an unbooked date without overlap is found
     while (true) {
       if (!_isDateBookedWith(candidate, approvedRequests)) {
         return candidate;
       }
-      candidate = DateTime(candidate.year, candidate.month, candidate.day + 1, 0, 0);
+      candidate = DateTime(candidate.year, candidate.month, candidate.day + 1, vehiclePickupOpenHour, 0);
     }
   }
 
@@ -700,7 +697,7 @@ class _BookVehicleModalState extends State<BookVehicleModalComponent> {
       _deliveryIsSearching = false;
       _deliverySearchResults = [];
       final now = DateTime.now();
-      _startDate = DateTime(now.year, now.month, now.day, now.hour + 1, 0);
+      _startDate = clampVehiclePickup(DateTime(now.year, now.month, now.day, now.hour + 1, 0));
       _approvedRequests = [];
       _calendarMonth = DateTime.now();
       _appliedPromo = null;
@@ -1114,7 +1111,8 @@ class _BookVehicleModalState extends State<BookVehicleModalComponent> {
                             _startDate!.year == now.year &&
                             _startDate!.month == now.month &&
                             _startDate!.day == now.day;
-                        final minHour = isToday ? now.hour + 1 : 0;
+                        final earliest = isToday ? now.hour + 1 : vehiclePickupOpenHour;
+                        final minHour = earliest < vehiclePickupOpenHour ? vehiclePickupOpenHour : earliest;
 
                         return select(
                           classes:
@@ -1136,7 +1134,7 @@ class _BookVehicleModalState extends State<BookVehicleModalComponent> {
                             },
                           },
                           [
-                            for (int h = minHour; h < 24; h++)
+                            for (int h = minHour; h < vehiclePickupCutoffHour; h++)
                               () {
                                 final h12 = h == 0 ? 12 : (h > 12 ? h - 12 : h);
                                 final hStr = h12.toString().padLeft(2, '0');

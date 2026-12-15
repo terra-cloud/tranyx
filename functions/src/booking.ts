@@ -1,5 +1,5 @@
 import { HttpsError } from 'firebase-functions/https';
-import type { DocumentReference, Transaction } from 'firebase-admin/firestore';
+import type { DocumentReference, DocumentSnapshot, Transaction } from 'firebase-admin/firestore';
 import {
   ledger, notify, numOf, parseId, parseKey, readOp, requireAuth, round2, str, tokenIsStaff, userDocIsStaff, Wallet, writeOp,
   type CallerAuth, type MoneyDeps,
@@ -32,7 +32,192 @@ const OPEN_REQUEST = ['Pending'];
 const PRE_SIGN = ['Pending', 'Approved', 'Awaiting Signature'];
 const CLOSED = ['Rejected', 'Cancelled', 'Completed', 'Refunded'];
 
+// Philippines is UTC+8 year-round (no DST). Wall-clock math stays in this file so a later client can mirror it.
+const MANILA_OFFSET_MS = 8 * 60 * 60 * 1000;
+/** Pickups are allowed in [open, cutoff) Asia/Manila. */
+export const VEHICLE_PICKUP_OPEN_HOUR = 5;
+export const VEHICLE_PICKUP_CUTOFF_HOUR = 22;
+/** Grace after return, and the same gap required before the next pickup. A listing may set turnaroundMs. */
+export const VEHICLE_TURNAROUND_MS = 60 * 60 * 1000;
+export const HOLD_TTL_MS = 24 * 60 * 60 * 1000;
+const OVERLAP_MSG = 'These times overlap an existing booking. Choose a different pickup or return.';
+const PICKUP_WINDOW_MSG = 'Vehicle pickup must start between 5:00 AM and 10:00 PM (Asia/Manila).';
+// Confirmed stays that predate dateBlocks. Pending holds live on the listing; expiry sweep is later.
+const OCCUPIED_REQUEST = new Set([
+  'approved', 'rented', 'booked', 'active', 'ongoing',
+  'awaiting signature', 'on the way', 'on the way to rentee', 'returning',
+]);
+
+export interface ManilaWall {
+  y: number;
+  m: number;
+  d: number;
+  hour: number;
+  minute: number;
+  second: number;
+  millis: number;
+}
+
+export function manilaWall(ms: number): ManilaWall {
+  const shifted = new Date(ms + MANILA_OFFSET_MS);
+  return {
+    y: shifted.getUTCFullYear(),
+    m: shifted.getUTCMonth() + 1,
+    d: shifted.getUTCDate(),
+    hour: shifted.getUTCHours(),
+    minute: shifted.getUTCMinutes(),
+    second: shifted.getUTCSeconds(),
+    millis: shifted.getUTCMilliseconds(),
+  };
+}
+
+export function manilaWallToMs(y: number, m: number, d: number, hour: number, minute = 0, second = 0, millis = 0): number {
+  return Date.UTC(y, m - 1, d, hour - 8, minute, second, millis);
+}
+
+function manilaMinutes(ms: number): number {
+  const w = manilaWall(ms);
+  return w.hour * 60 + w.minute + w.second / 60 + w.millis / 60000;
+}
+
+export function vehiclePickupAllowed(startMs: number): boolean {
+  const minutes = manilaMinutes(startMs);
+  return minutes >= VEHICLE_PICKUP_OPEN_HOUR * 60 && minutes < VEHICLE_PICKUP_CUTOFF_HOUR * 60;
+}
+
+/** Earliest pickup after [returnAt]. returnAt + buffer, or the next opening when that lands at/after the cutoff. */
+export function earliestPickupAfterReturn(returnAt: number, bufferMs: number): number {
+  const candidate = returnAt + Math.max(0, bufferMs);
+  if (manilaMinutes(candidate) < VEHICLE_PICKUP_CUTOFF_HOUR * 60) return candidate;
+  const w = manilaWall(candidate);
+  return manilaWallToMs(w.y, w.m, w.d + 1, VEHICLE_PICKUP_OPEN_HOUR);
+}
+
+export function intervalsOverlap(a0: number, a1: number, b0: number, b1: number): boolean {
+  return a0 < b1 && b0 < a1;
+}
+
+/** Property stay: check-in Manila midnight through the midnight after the checkout day (return day included). */
+export function propertyStayInterval(startMs: number, endMs: number): { startAt: number; endAt: number } {
+  const startWall = manilaWall(startMs);
+  const startAt = manilaWallToMs(startWall.y, startWall.m, startWall.d, 0);
+  const endWall = manilaWall(endMs);
+  const exactMidnight = endWall.hour === 0 && endWall.minute === 0 && endWall.second === 0 && endWall.millis === 0;
+  const checkout = manilaWall(exactMidnight ? endMs - 1 : endMs);
+  const endAt = manilaWallToMs(checkout.y, checkout.m, checkout.d, 0) + DAY_MS;
+  return { startAt, endAt };
+}
+
+function instantOf(v: unknown): number {
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  if (v instanceof Date) return v.getTime();
+  if (v && typeof v === 'object' && typeof (v as { toMillis?: unknown }).toMillis === 'function') {
+    const n = (v as { toMillis: () => number }).toMillis();
+    return Number.isFinite(n) ? n : 0;
+  }
+  return 0;
+}
+
+function turnaroundMs(kind: Kind, listing: Doc): number {
+  if (kind !== 'vehicle') return 0;
+  const custom = listing.turnaroundMs;
+  if (typeof custom === 'number' && Number.isFinite(custom) && custom >= 0) return custom;
+  return VEHICLE_TURNAROUND_MS;
+}
+
+function stayOf(kind: Kind, startMs: number, endMs: number): { startAt: number; endAt: number } | null {
+  if (!(startMs > 0) || !(endMs > startMs)) return null;
+  return kind === 'property' ? propertyStayInterval(startMs, endMs) : { startAt: startMs, endAt: endMs };
+}
+
+/** Stored block is the real rental. The grace period is applied only while checking. */
+function occupiedWindow(kind: Kind, startAt: number, endAt: number, bufferMs: number): { start: number; end: number } {
+  if (kind !== 'vehicle' || !(bufferMs > 0)) return { start: startAt, end: endAt };
+  return { start: startAt - bufferMs, end: earliestPickupAfterReturn(endAt, bufferMs) };
+}
+
 type Doc = Record<string, any>;
+
+/** Drop a finished request's block. A vehicle completion keeps the block and anchors endAt to the actual return so the 1h grace still applies. */
+function settleDateBlocks(blocks: unknown, requestId: string, action: BookingActionName, kind: Kind, actualReturn: number): Doc[] | null {
+  const list = Array.isArray(blocks) ? blocks as Doc[] : [];
+  const hit = list.some((b) => b && String(b.requestId ?? '') === requestId);
+  if (!hit) return null;
+  if (action === 'complete' && kind === 'vehicle') {
+    return list.map((b) => {
+      if (!b || String(b.requestId ?? '') !== requestId) return b;
+      const end = instantOf(b.endAt);
+      if (end > 0 && actualReturn >= end) return b;
+      return { ...b, endAt: actualReturn, state: 'booked' };
+    });
+  }
+  return list.filter((b) => !b || String(b.requestId ?? '') !== requestId);
+}
+
+function isLiveHold(block: Doc, now: number): boolean {
+  if (String(block?.state ?? '').toLowerCase() !== 'hold') return false;
+  const exp = instantOf(block.expiresAt);
+  return !(exp > 0 && exp <= now);
+}
+
+/** Booked and host-blocked ranges stop an approval. Another pending hold does not. */
+function blocksApproval(block: Doc): boolean {
+  const state = String(block?.state ?? '').toLowerCase();
+  return state === 'booked' || state === 'blocked' || state === 'approved';
+}
+
+function bookedBlock(block: Doc, stay: { startAt: number; endAt: number }): Doc {
+  const next: Doc = { ...block, state: 'booked', startAt: stay.startAt, endAt: stay.endAt };
+  delete next.expiresAt;
+  return next;
+}
+
+function blockSpan(listing: Doc, requestId: string): { startAt: number; endAt: number } | null {
+  const blocks = Array.isArray(listing.dateBlocks) ? listing.dateBlocks as Doc[] : [];
+  const mine = blocks.find((b) => b && String(b.requestId ?? '') === requestId);
+  if (!mine) return null;
+  const startAt = instantOf(mine.startAt);
+  const endAt = instantOf(mine.endAt);
+  return endAt > startAt ? { startAt, endAt } : null;
+}
+
+/** True when [startAt, endAt) plus the vehicle grace runs into another live block. Returns are not limited by the pickup window. */
+function extendedReturnCollides(listing: Doc, requestId: string, startAt: number, endAt: number, now: number): boolean {
+  const blocks = Array.isArray(listing.dateBlocks) ? listing.dateBlocks as Doc[] : [];
+  const occ = occupiedWindow('vehicle', startAt, endAt, turnaroundMs('vehicle', listing));
+  for (const other of blocks) {
+    if (!other || String(other.requestId ?? '') === requestId) continue;
+    if (String(other.state ?? '').toLowerCase() === 'hold') {
+      const exp = instantOf(other.expiresAt);
+      if (exp > 0 && exp <= now) continue;
+    }
+    const oStart = instantOf(other.startAt);
+    const oEnd = instantOf(other.endAt);
+    if (oEnd > oStart && intervalsOverlap(occ.start, occ.end, oStart, oEnd)) return true;
+  }
+  return false;
+}
+
+function withBlockEnd(blocks: unknown, requestId: string, newEnd: number): Doc[] | null {
+  const list = Array.isArray(blocks) ? blocks as Doc[] : [];
+  if (!list.some((b) => b && String(b.requestId ?? '') === requestId)) return null;
+  return list.map((b) => (!b || String(b.requestId ?? '') !== requestId ? b : { ...b, endAt: newEnd }));
+}
+
+/** Early return trims. A late return extends endAt and reports when the grace now overlaps a following block. */
+function applyVehicleReturn(raw: unknown, listing: Doc, requestId: string, actualReturn: number): { blocks: Doc[] | null; scheduleConflict: boolean } {
+  const list = Array.isArray(raw) ? raw as Doc[] : [];
+  const idx = list.findIndex((b) => b && String(b.requestId ?? '') === requestId);
+  if (idx < 0) return { blocks: null, scheduleConflict: false };
+  const block = list[idx];
+  const end = instantOf(block.endAt);
+  const start = instantOf(block.startAt);
+  if (!(actualReturn > 0) || actualReturn === end) return { blocks: null, scheduleConflict: false };
+  const updated = { ...block, endAt: actualReturn, state: 'booked' };
+  const blocks = list.map((b, i) => (i === idx ? updated : b));
+  const scheduleConflict = actualReturn > end && start > 0 && extendedReturnCollides(listing, requestId, start, actualReturn, actualReturn);
+  return { blocks, scheduleConflict };
+}
 
 /** Government ID accepted. Matches the profile KYC card: users.idVerified, level 2, or an approved submission. */
 export function kycBadge(user: Doc | undefined, kyc: Doc | undefined): { verified: boolean; status: string; tier: string } {
@@ -133,6 +318,34 @@ export async function bookingRequest(deps: MoneyDeps, auth: CallerAuth | undefin
     if (blocked.includes(String(l.status)) || l.isDeleted === true || l.acceptingBookings === false) {
       throw new HttpsError('failed-precondition', 'This listing is not accepting new bookings.');
     }
+    const stay = stayOf(kind, startDate, endDate);
+    if (!stay) throw new HttpsError('invalid-argument', 'Return must be after pickup.');
+    if (kind === 'vehicle' && !vehiclePickupAllowed(stay.startAt)) {
+      throw new HttpsError('failed-precondition', PICKUP_WINDOW_MSG);
+    }
+    const bufferMs = turnaroundMs(kind, l);
+    const clashes = (startAt: number, endAt: number) => {
+      const occ = occupiedWindow(kind, startAt, endAt, bufferMs);
+      return intervalsOverlap(stay.startAt, stay.endAt, occ.start, occ.end);
+    };
+    const blocks = Array.isArray(l.dateBlocks) ? l.dateBlocks as Doc[] : [];
+    for (const block of blocks) {
+      if (!block || typeof block !== 'object') continue;
+      if (String(block.state ?? '').toLowerCase() === 'hold') {
+        const exp = instantOf(block.expiresAt);
+        if (exp > 0 && exp <= now) continue;
+      }
+      const s = instantOf(block.startAt);
+      const e = instantOf(block.endAt);
+      if (s > 0 && e > s && clashes(s, e)) throw new HttpsError('failed-precondition', OVERLAP_MSG);
+    }
+    const occSnap = await tx.get(db.collection(c.requests).where(c.idField, '==', listingId));
+    for (const doc of occSnap.docs) {
+      const q = doc.data() as Doc;
+      if (!OCCUPIED_REQUEST.has(String(q.status ?? '').toLowerCase().trim())) continue;
+      const iv = stayOf(kind, instantOf(q.startDate), instantOf(q.endDate));
+      if (iv && clashes(iv.startAt, iv.endAt)) throw new HttpsError('failed-precondition', OVERLAP_MSG);
+    }
     const fees = (feeSnap.exists ? feeSnap.data() : {}) as Doc;
 
     let base: number;
@@ -195,10 +408,16 @@ export async function bookingRequest(deps: MoneyDeps, auth: CallerAuth | undefin
       const loc = await tx.get(db.doc(`${c.listing}/${listingId}/private/location`));
       if (loc.exists) areaKey = areaKeyFromLocation({ ...l, ...(loc.data() as Doc) });
     }
+    const cityPatch: Doc = {
+      dateBlocks: [...blocks, { startAt: stay.startAt, endAt: stay.endAt, state: 'hold', requestId, expiresAt: now + HOLD_TTL_MS }],
+    };
     if (areaKey && !str(l.areaKey, 80)) {
-      const provinceCode = provinceCodeForCity(areaKey);
-      tx.set(listingSnap.ref, { areaKey, cityCode: areaKey, ...(provinceCode ? { provinceCode } : {}) }, { merge: true });
+      const stamped = provinceCodeForCity(areaKey);
+      cityPatch.areaKey = areaKey;
+      cityPatch.cityCode = areaKey;
+      if (stamped) cityPatch.provinceCode = stamped;
     }
+    tx.set(listingSnap.ref, cityPatch, { merge: true });
     const cityCode = str(l.cityCode, 12) || areaKey;
     const provinceCode = str(l.provinceCode, 12) || provinceCodeForCity(cityCode);
     const barangayCode = str(l.barangayCode, 12);
@@ -284,9 +503,157 @@ export async function bookingPartyStatus(deps: MoneyDeps, auth: CallerAuth | und
   };
 }
 
+async function closeWithoutEscrow(opts: {
+  tx: Transaction; db: MoneyDeps['db']; uid: string; kind: Kind;
+  action: 'cancelRequest' | 'reject'; requestId: string; listingId?: string; key: string; now: number;
+  staffToken: boolean; callerSnap: DocumentSnapshot; reqSnap: DocumentSnapshot;
+}) {
+  const { tx, db, uid, kind, action, requestId, listingId, key, now, staffToken, callerSnap, reqSnap } = opts;
+  const q = reqSnap.data() as Doc;
+  const hostId = str(q.hostId, 128);
+  const renteeId = str(q.renteeId ?? q.renterId, 128);
+  const isStaff = staffToken || userDocIsStaff(callerSnap.data());
+  const status = String(q.status ?? '');
+  if (action === 'reject') {
+    if (!(uid === hostId || isStaff)) throw new HttpsError('permission-denied', 'Only the host can do this.');
+    if (status !== 'Pending') throw new HttpsError('failed-precondition', 'The request is not in a state that allows this.');
+  } else {
+    if (!(uid === renteeId || isStaff)) throw new HttpsError('permission-denied', 'Only the renter can cancel this request.');
+    if (!PRE_SIGN.includes(status)) throw new HttpsError('failed-precondition', 'This request can no longer be cancelled here.');
+  }
+  const resolvedListing = listingId || str(q[C[kind].idField], 128);
+  const listingRef = resolvedListing ? db.doc(`${C[kind].listing}/${resolvedListing}`) : null;
+  const listingSnap = listingRef ? await tx.get(listingRef) : null;
+  const patch = action === 'reject'
+    ? { status: 'Rejected', rejectedAt: now }
+    : { status: 'Cancelled', cancelledAt: now };
+  if (listingRef && listingSnap?.exists) {
+    const nextBlocks = settleDateBlocks(listingSnap.get('dateBlocks'), requestId, action, kind, now);
+    if (nextBlocks) tx.set(listingRef, { dateBlocks: nextBlocks }, { merge: true });
+  }
+  tx.update(reqSnap.ref, patch);
+  const result = { ok: true, status: patch.status, refund: 0, payout: 0, commission: 0, rate: 0, deposit: 0 };
+  writeOp(tx, db, uid, key, `booking:${action}`, result, now);
+  return result;
+}
+
+async function approveInTransaction(opts: {
+  tx: Transaction; db: MoneyDeps['db']; uid: string; d: Doc; kind: Kind;
+  requestId: string; listingId?: string; key: string; now: number;
+  reqSnap: DocumentSnapshot; escSnap: DocumentSnapshot;
+}) {
+  const { tx, db, uid, d, kind, requestId, listingId, key, now, reqSnap, escSnap } = opts;
+  if (!reqSnap.exists || !escSnap.exists) throw new HttpsError('failed-precondition', 'No funds are held for this booking.');
+  const q = reqSnap.data() as Doc;
+  const e = escSnap.data() as Doc;
+  const renteeId = str(e.renteeId || q.renteeId, 128);
+  if (String(q.status ?? '') !== 'Pending') throw new HttpsError('failed-precondition', 'The request is not pending.');
+  if (e.status !== 'Held') throw new HttpsError('failed-precondition', 'This booking cannot be approved right now.');
+  const c = C[kind];
+  const resolvedListing = listingId || str(q[c.idField] || e[c.idField], 128);
+  if (!resolvedListing) throw new HttpsError('failed-precondition', 'Listing not found.');
+  const listingRef = db.doc(`${c.listing}/${resolvedListing}`);
+  const [listingSnap, pendingSnap] = await Promise.all([
+    tx.get(listingRef),
+    tx.get(db.collection(c.requests).where(c.idField, '==', resolvedListing)),
+  ]);
+  if (!listingSnap.exists) throw new HttpsError('not-found', 'Listing not found.');
+  const listing = listingSnap.data() as Doc;
+  if (uid !== str(listing.hostId, 128)) throw new HttpsError('permission-denied', 'Only the listing owner can approve this request.');
+  const blocks = Array.isArray(listing.dateBlocks) ? listing.dateBlocks as Doc[] : [];
+  const mine = blocks.find((b) => b && String(b.requestId ?? '') === requestId);
+  if (!mine || !isLiveHold(mine, now)) throw new HttpsError('failed-precondition', 'This request no longer holds those times.');
+  const stay = stayOf(kind, instantOf(q.startDate) || instantOf(mine.startAt), instantOf(q.endDate) || instantOf(mine.endAt));
+  if (!stay) throw new HttpsError('failed-precondition', 'This request has no dates.');
+  const buffer = turnaroundMs(kind, listing);
+  for (const block of blocks) {
+    if (!block || String(block.requestId ?? '') === requestId || !blocksApproval(block)) continue;
+    const occ = occupiedWindow(kind, instantOf(block.startAt), instantOf(block.endAt), buffer);
+    if (intervalsOverlap(stay.startAt, stay.endAt, occ.start, occ.end)) {
+      throw new HttpsError('failed-precondition', OVERLAP_MSG);
+    }
+  }
+  const approvedOcc = occupiedWindow(kind, stay.startAt, stay.endAt, buffer);
+  const conflicts = pendingSnap.docs.filter((doc) => {
+    if (doc.id === requestId) return false;
+    const other = doc.data() as Doc;
+    if (String(other.status ?? '') !== 'Pending') return false;
+    const iv = stayOf(kind, instantOf(other.startDate), instantOf(other.endDate));
+    return !!iv && intervalsOverlap(iv.startAt, iv.endAt, approvedOcc.start, approvedOcc.end);
+  });
+  const conflictEscrows = await Promise.all(conflicts.map((doc) => tx.get(db.doc(`${c.escrows}/${doc.id}`))));
+  const w = new Wallet(tx, db);
+  for (const esc of conflictEscrows) {
+    if (!esc.exists || esc.get('status') !== 'Held') continue;
+    const payer = str(esc.get('renteeId'), 128);
+    if (payer) await w.load(payer);
+  }
+  const rejectedIds = new Set(conflicts.map((doc) => doc.id));
+  const nextBlocks = blocks.flatMap((block) => {
+    if (!block) return [];
+    const id = String(block.requestId ?? '');
+    if (rejectedIds.has(id)) return [];
+    if (id === requestId) return [bookedBlock(block, stay)];
+    return [block];
+  });
+  for (let i = 0; i < conflicts.length; i++) {
+    const doc = conflicts[i];
+    const esc = conflictEscrows[i];
+    if (esc.exists && esc.get('status') === 'Held') {
+      const payer = str(esc.get('renteeId'), 128);
+      const totalPaid = round2(numOf(esc.get('totalPaid'), numOf(esc.get('amount')) + numOf(esc.get('bookingFee'))));
+      if (payer && totalPaid > 0) {
+        w.credit(payer, totalPaid);
+        ledger(tx, db, `bk_${kind}_${doc.id}_refund`, payer, now, {
+          type: 'refund', category: 'refund', amount: totalPaid, title: 'Booking Request Rejected',
+          desc: 'Full refund: another request was approved for these times', originRail: 'internal_balance', refId: doc.id,
+        });
+      }
+      tx.set(esc.ref, { status: 'Refunded', refundAmount: totalPaid, refundClaimedAt: now, refundReason: 'Booking Request Rejected', updatedAt: now }, { merge: true });
+      notify(tx, db, payer, now, 'Booking Request Rejected', 'Those times were approved for someone else. Your payment was refunded.', doc.id.slice(-6));
+    }
+    tx.update(doc.ref, { status: 'Rejected', rejectedAt: now });
+  }
+  const allowChat = d.allowChat === true;
+  const listingPatch: Doc = {
+    dateBlocks: nextBlocks,
+    status: 'Awaiting Signature',
+    startDate: instantOf(q.startDate) || stay.startAt,
+    endDate: instantOf(q.endDate) || stay.endAt,
+    currentRequestId: requestId,
+    renteeId,
+    renteeName: str(q.renteeName, 120) || 'Renter',
+    renteePhotoUrl: str(q.renteePhotoUrl, 500),
+    rentalDurationType: str(q.durationType, 40) || 'daily',
+    rentalMultiplier: Math.max(1, Math.floor(numOf(q.multiplier, 1))),
+    totalCost: numOf(q.totalCost),
+    bookingFee: numOf(q.bookingFee),
+    allowChat,
+    renteeSignatureName: '',
+    signedAt: 0,
+  };
+  if (kind === 'property') {
+    listingPatch.baseRentAmount = numOf(q.baseRentAmount);
+    listingPatch.securityDepositAmount = numOf(q.securityDepositAmount);
+    listingPatch.licenseNumber = str(q.licenseNumber, 80);
+  } else {
+    listingPatch.hireWithDriver = q.hireWithDriver === true;
+    listingPatch.rentalType = str(q.rentalType, 40) || 'pickup';
+    listingPatch.deliveryAddress = str(q.deliveryAddress, 300);
+    listingPatch.renteeLicenseNumber = str(q.licenseNumber, 80);
+  }
+  tx.set(listingRef, listingPatch, { merge: true });
+  tx.update(reqSnap.ref, { status: 'Approved', approvedAt: now, allowChat });
+  notify(tx, db, renteeId, now, 'Booking Request Approved', 'Your request was approved. Please sign the contract.', requestId.slice(-6));
+  w.flush();
+  const result = { ok: true, status: 'Approved', rejectedIds: [...rejectedIds] };
+  writeOp(tx, db, uid, key, 'booking:approve', result, now);
+  return result;
+}
+
 // ── bookingAction ──────────────────────────────────────────────────────────────────────────────
-export type BookingActionName = 'reject' | 'cancelRequest' | 'revoke' | 'cancelActive' | 'complete';
-const ACTIONS: BookingActionName[] = ['reject', 'cancelRequest', 'revoke', 'cancelActive', 'complete'];
+export type BookingActionName = 'reject' | 'cancelRequest' | 'revoke' | 'cancelActive' | 'complete' | 'approve';
+const ACTIONS: BookingActionName[] = ['reject', 'cancelRequest', 'revoke', 'cancelActive', 'complete', 'approve'];
 
 export async function bookingAction(deps: MoneyDeps, auth: CallerAuth | undefined, data: unknown) {
   const uid = requireAuth(auth);
@@ -307,7 +674,15 @@ export async function bookingAction(deps: MoneyDeps, auth: CallerAuth | undefine
 
     const r = refs(deps, kind, requestId, listingId);
     const [escSnap, reqSnap, callerSnap] = await Promise.all([tx.get(r.escrow), tx.get(r.request), tx.get(db.doc(`users/${uid}`))]);
-    if (!escSnap.exists) throw new HttpsError('failed-precondition', 'No funds are held for this booking.');
+    if (action === 'approve') {
+      return approveInTransaction({ tx, db, uid, d, kind, requestId, listingId, key, now, reqSnap, escSnap });
+    }
+    if (!escSnap.exists) {
+      if (reqSnap.exists && (action === 'cancelRequest' || action === 'reject')) {
+        return closeWithoutEscrow({ tx, db, uid, kind, action, requestId, listingId, key, now, staffToken, callerSnap, reqSnap });
+      }
+      throw new HttpsError('failed-precondition', 'No funds are held for this booking.');
+    }
     const e = escSnap.data() as Doc;
     const q = (reqSnap.exists ? reqSnap.data() : {}) as Doc;
     const renteeId = str(e.renteeId, 128);
@@ -386,6 +761,9 @@ export async function bookingAction(deps: MoneyDeps, auth: CallerAuth | undefine
     }
 
     const escPatch: Doc = { updatedAt: now };
+    const resolvedListing = listingId || str(q[C[kind].idField] ?? e[C[kind].idField], 128);
+    const listingRef = resolvedListing ? db.doc(`${C[kind].listing}/${resolvedListing}`) : null;
+    const listingSnap = listingRef ? await tx.get(listingRef) : null;
     if (action === 'complete') {
       w.credit(hostId, payout);
       ledger(tx, db, `bk_${kind}_${requestId}_payout`, hostId, now, {
@@ -415,11 +793,26 @@ export async function bookingAction(deps: MoneyDeps, auth: CallerAuth | undefine
       notify(tx, db, renteeId, now, refundTitle, `₱${refund.toFixed(2)} was refunded to your wallet.`, requestId.slice(-6));
     }
 
+    let scheduleConflict = false;
+    if (listingRef && listingSnap?.exists) {
+      let nextBlocks: Doc[] | null = null;
+      if (action === 'complete' && kind === 'vehicle') {
+        const applied = applyVehicleReturn(listingSnap.get('dateBlocks'), listingSnap.data() as Doc, requestId, now);
+        nextBlocks = applied.blocks;
+        scheduleConflict = applied.scheduleConflict;
+        if (scheduleConflict) {
+          console.warn(JSON.stringify({ op: 'lateReturnOverlap', requestId, listingId: resolvedListing, returnAt: now }));
+        }
+      } else {
+        nextBlocks = settleDateBlocks(listingSnap.get('dateBlocks'), requestId, action, kind, now);
+      }
+      if (nextBlocks) tx.set(listingRef, { dateBlocks: nextBlocks }, { merge: true });
+    }
     tx.set(r.escrow, escPatch, { merge: true });
     if (r.mirror) tx.set(r.mirror, escPatch, { merge: true });
     if (reqSnap.exists) tx.update(r.request, patchReq);
     w.flush();
-    const result = { ok: true, status: escPatch.status, refund, payout, commission, rate, deposit: action === 'complete' ? deposit : 0 };
+    const result = { ok: true, status: escPatch.status, refund, payout, commission, rate, deposit: action === 'complete' ? deposit : 0, ...(scheduleConflict ? { scheduleConflict: true } : {}) };
     writeOp(tx, db, uid, key, `booking:${action}`, result, now);
     return result;
   });
@@ -457,12 +850,22 @@ export async function rentalExtension(deps: MoneyDeps, auth: CallerAuth | undefi
     if (action === 'request' || action === 'autoApprove') {
       const requestId = parseId(d.requestId, 'requestId');
       const rentalId = parseId(d.rentalId, 'rentalId');
-      const [escSnap, rentalSnap] = await Promise.all([tx.get(db.doc(`rental_escrows/${requestId}`)), tx.get(db.doc(`rentals/${rentalId}`))]);
+      const reqRef = db.doc(`rental_requests/${requestId}`);
+      const [escSnap, rentalSnap, reqSnap] = await Promise.all([
+        tx.get(db.doc(`rental_escrows/${requestId}`)), tx.get(db.doc(`rentals/${rentalId}`)), tx.get(reqRef),
+      ]);
       await w.load(uid);
       if (!escSnap.exists || !rentalSnap.exists) throw new HttpsError('failed-precondition', 'No active booking found.');
       const e = escSnap.data() as Doc;
       if (e.status !== 'Held' || e.renteeId !== uid) throw new HttpsError('failed-precondition', 'You have no active booking to extend.');
-      const fee = round2(extensionRatePerHour(rentalSnap.data() as Doc) * hours);
+      const rental = rentalSnap.data() as Doc;
+      const span = blockSpan(rental, requestId);
+      const currentEnd = span?.endAt || instantOf(reqSnap.get('endDate'));
+      const newEnd = currentEnd + hours * 3_600_000;
+      if (span && extendedReturnCollides(rental, requestId, span.startAt, newEnd, now)) {
+        throw new HttpsError('failed-precondition', 'This extension overlaps another booking.');
+      }
+      const fee = round2(extensionRatePerHour(rental) * hours);
       w.debit(uid, fee);
       const extId = `ext_${key}`;
       ledger(tx, db, `bk_vehicle_${extId}_hold`, uid, now, {
@@ -473,6 +876,12 @@ export async function rentalExtension(deps: MoneyDeps, auth: CallerAuth | undefi
         const bump = { amount: round2(numOf(e.amount) + fee), totalPaid: round2(numOf(e.totalPaid, numOf(e.amount) + numOf(e.bookingFee)) + fee), updatedAt: now };
         tx.set(db.doc(`rental_escrows/${requestId}`), bump, { merge: true });
         if (rentalId !== requestId) tx.set(db.doc(`rental_escrows/${rentalId}`), bump, { merge: true });
+        const moved = currentEnd > 0 ? withBlockEnd(rental.dateBlocks, requestId, newEnd) : null;
+        const listingPatch: Doc = {};
+        if (moved) listingPatch.dateBlocks = moved;
+        if (currentEnd > 0) listingPatch.endDate = newEnd;
+        if (Object.keys(listingPatch).length) tx.set(rentalSnap.ref, listingPatch, { merge: true });
+        if (reqSnap.exists && currentEnd > 0) tx.update(reqRef, { endDate: newEnd });
       } else {
         tx.create(db.doc(`rental_extensions/${extId}`), {
           id: extId, rentalId, requestId, renteeId: uid, hostId: e.hostId ?? '', extendHours: hours, fee, status: 'Pending', createdAt: now,
@@ -504,11 +913,29 @@ export async function rentalExtension(deps: MoneyDeps, auth: CallerAuth | undefi
     const rentalId = String(x.rentalId ?? '');
     if (action === 'approve') {
       const mainSnap = requestId ? await tx.get(db.doc(`rental_escrows/${requestId}`)) : null;
+      const rentalSnap = rentalId ? await tx.get(db.doc(`rentals/${rentalId}`)) : null;
+      const reqRef = requestId ? db.doc(`rental_requests/${requestId}`) : null;
+      const reqSnap = reqRef ? await tx.get(reqRef) : null;
       if (!mainSnap?.exists || mainSnap.get('status') !== 'Held') throw new HttpsError('failed-precondition', 'The booking is no longer active.');
+      const rental = (rentalSnap?.exists ? rentalSnap.data() : {}) as Doc;
+      const span = blockSpan(rental, requestId);
+      const currentEnd = span?.endAt || instantOf(reqSnap?.get('endDate'));
+      const extendHours = Math.floor(numOf(x.extendHours));
+      const newEnd = currentEnd + extendHours * 3_600_000;
+      if (span && extendedReturnCollides(rental, requestId, span.startAt, newEnd, now)) {
+        throw new HttpsError('failed-precondition', 'This extension overlaps another booking.');
+      }
       const m = mainSnap.data() as Doc;
       const bump = { amount: round2(numOf(m.amount) + fee), totalPaid: round2(numOf(m.totalPaid, numOf(m.amount) + numOf(m.bookingFee)) + fee), updatedAt: now };
       tx.set(db.doc(`rental_escrows/${requestId}`), bump, { merge: true });
       if (rentalId && rentalId !== requestId) tx.set(db.doc(`rental_escrows/${rentalId}`), bump, { merge: true });
+      if (rentalSnap?.exists && currentEnd > 0) {
+        const moved = withBlockEnd(rental.dateBlocks, requestId, newEnd);
+        const listingPatch: Doc = { endDate: newEnd };
+        if (moved) listingPatch.dateBlocks = moved;
+        tx.set(rentalSnap.ref, listingPatch, { merge: true });
+      }
+      if (reqSnap?.exists && reqRef && currentEnd > 0) tx.update(reqRef, { endDate: newEnd });
       tx.update(extRef, { status: 'Approved', approvedAt: now });
       tx.update(extEscSnap.ref, { status: 'Merged', mergedAt: now });
       const result = { ok: true, extensionId, fee, status: 'Approved', extendHours: numOf(x.extendHours) };
