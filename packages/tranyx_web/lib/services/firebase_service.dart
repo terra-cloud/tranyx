@@ -3874,27 +3874,15 @@ class FirestoreService {
     });
     final paidFee = (ext['fee'] as num?)?.toDouble() ?? fee;
 
-    final currentEndMs = rentalDoc['endDate'] as int? ?? DateTime.now().millisecondsSinceEpoch;
     final currentCost = (rentalDoc['totalCost'] as num? ?? 0.0).toDouble();
+    await setDocument('rentals/$rentalId', { 'totalCost': currentCost + paidFee });
 
-    final newEndDate = DateTime.fromMillisecondsSinceEpoch(currentEndMs).add(Duration(hours: extendHours));
-
-    await setDocument('rentals/$rentalId', {
-      ...rentalDoc,
-      'endDate': newEndDate.millisecondsSinceEpoch,
-      'totalCost': currentCost + paidFee,
-    });
-
-    // Also update canonical rental_requests record so renterActiveBookings reflects the extended return time
+    // The server writes the new return time. Clients cannot change request dates.
     if (resolvedReqId != null && resolvedReqId.isNotEmpty) {
       final reqDoc = await getDocument('rental_requests/$resolvedReqId');
       if (reqDoc != null) {
         final reqCost = (reqDoc['totalCost'] as num? ?? 0.0).toDouble();
-        await setDocument('rental_requests/$resolvedReqId', {
-          ...reqDoc,
-          'endDate': newEndDate.millisecondsSinceEpoch,
-          'totalCost': reqCost + paidFee,
-        });
+        await setDocument('rental_requests/$resolvedReqId', { 'totalCost': reqCost + paidFee });
       }
     }
   }
@@ -3906,7 +3894,6 @@ class FirestoreService {
     if (extDoc['status'] != 'Pending') throw Exception('Extension already processed.');
 
     final rentalId = extDoc['rentalId'] as String;
-    final extendHours = (extDoc['extendHours'] as num).toInt();
 
     final rentalDoc = await getDocument('rentals/$rentalId');
     if (rentalDoc == null) throw Exception('Rental listing not found.');
@@ -3915,28 +3902,15 @@ class FirestoreService {
     final approved = await callMoney('rentalExtension', {'action': 'approve', 'extensionId': extensionId});
     final fee = (approved['fee'] as num?)?.toDouble() ?? (extDoc['fee'] as num).toDouble();
 
-    // 3. Update rental endDate and totalCost
-    final currentEndMs = rentalDoc['endDate'] as int? ?? DateTime.now().millisecondsSinceEpoch;
     final currentCost = (rentalDoc['totalCost'] as num? ?? 0.0).toDouble();
-
-    final newEndDate = DateTime.fromMillisecondsSinceEpoch(currentEndMs).add(Duration(hours: extendHours));
-
-    await setDocument('rentals/$rentalId', {
-      ...rentalDoc,
-      'endDate': newEndDate.millisecondsSinceEpoch,
-      'totalCost': currentCost + fee,
-    });
+    await setDocument('rentals/$rentalId', { 'totalCost': currentCost + fee });
 
     final resolvedReqId = extDoc['requestId'] as String? ?? rentalDoc['currentRequestId'] as String?;
     if (resolvedReqId != null && resolvedReqId.isNotEmpty) {
       final reqDoc = await getDocument('rental_requests/$resolvedReqId');
       if (reqDoc != null) {
         final reqCost = (reqDoc['totalCost'] as num? ?? 0.0).toDouble();
-        await setDocument('rental_requests/$resolvedReqId', {
-          ...reqDoc,
-          'endDate': newEndDate.millisecondsSinceEpoch,
-          'totalCost': reqCost + fee,
-        });
+        await setDocument('rental_requests/$resolvedReqId', { 'totalCost': reqCost + fee });
       }
     }
   }

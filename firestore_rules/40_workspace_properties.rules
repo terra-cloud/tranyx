@@ -121,7 +121,7 @@
       allow read: if isClaimStaff() || (resource != null && isBookingRequestParty(resource.data)) || (resource != null && partnerCoversArea(resource.data.get('areaKey', '')));
       // Created / deleted only by the bookingRequest callable (Admin SDK) or staff. See requestPartyUpdateOk (20_workspace_rentals).
       allow create, delete: if isAdminOrStaff();
-      allow update: if !clientPromotesPending() && ((isActiveUser() && requestPartyUpdateOk(/databases/$(database)/documents/property_escrows/$(requestId))) || isAdminOrStaff());
+      allow update: if !clientPromotesPending() && !clientMovesRequestDates() && ((isActiveUser() && requestPartyUpdateOk(/databases/$(database)/documents/property_escrows/$(requestId))) || isAdminOrStaff());
     }
 
     // Property Escrows Collection (Dual-field support for renteeId & renterId)

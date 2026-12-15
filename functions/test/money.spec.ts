@@ -446,6 +446,42 @@ describe('rental intervals', () => {
     expect(left.some((x) => x.requestId === bare.requestId)).toBe(false);
   });
 
+  it('an extension moves the block end and refuses one that reaches the next booking', async () => {
+    const first = await bookVehicleAt(at(27, 8), at(27, 12));
+    await bookVehicleAt(at(27, 14), at(27, 18));
+    await db.doc(`rental_requests/${first.requestId}`).update({ status: 'Booked' });
+    const blocked = await err(rentalExtension(deps(), as('renter'), { idempotencyKey: key(), action: 'autoApprove', rentalId: 'v1', requestId: first.requestId, extendHours: 3 }));
+    expect(blocked?.code).toBe('failed-precondition');
+    expect(await bal('renter')).toBe(10000 - 2 * 1030);
+    const ok = await rentalExtension(deps(), as('renter'), { idempotencyKey: key(), action: 'autoApprove', rentalId: 'v1', requestId: first.requestId, extendHours: 1 });
+    expect(ok.fee).toBeGreaterThan(0);
+    const blocks = (await db.doc('rentals/v1').get()).get('dateBlocks') as Array<Record<string, unknown>>;
+    expect(blocks.find((b) => b.requestId === first.requestId)?.endAt).toBe(at(27, 13));
+    expect((await db.doc(`rental_requests/${first.requestId}`).get()).get('endDate')).toBe(at(27, 13));
+    expect((await db.doc('rentals/v1').get()).get('endDate')).toBe(at(27, 13));
+  });
+
+  it('a late return extends the block and flags a following booking without cancelling it', async () => {
+    const saved = clock;
+    try {
+      const first = await bookVehicleAt(at(28, 8), at(28, 12));
+      const next = await bookVehicleAt(at(28, 14), at(28, 18));
+      await db.doc(`rental_requests/${first.requestId}`).update({ status: 'Booked' });
+      const blocksNow = (await db.doc('rentals/v1').get()).get('dateBlocks') as Array<Record<string, unknown>>;
+      await db.doc('rentals/v1').update({
+        dateBlocks: blocksNow.map((b) => b.requestId === next.requestId ? { ...b, state: 'booked' } : b),
+      });
+      clock = at(28, 13, 30);
+      const done = await bookingAction(deps(), as('host'), { kind: 'vehicle', listingId: 'v1', requestId: first.requestId, idempotencyKey: key(), action: 'complete' });
+      expect(done.scheduleConflict).toBe(true);
+      const blocks = (await db.doc('rentals/v1').get()).get('dateBlocks') as Array<Record<string, unknown>>;
+      expect(blocks.find((b) => b.requestId === first.requestId)?.endAt).toBe(at(28, 13, 30));
+      expect((await db.doc(`rental_requests/${next.requestId}`).get()).get('status')).toBe('Pending');
+    } finally {
+      clock = saved;
+    }
+  });
+
   it('a per-listing turnaroundMs of 0 allows back-to-back vehicle times', async () => {
     await db.doc('rentals/v1').update({ turnaroundMs: 0 });
     await bookVehicleAt(at(21, 8), at(21, 12));
