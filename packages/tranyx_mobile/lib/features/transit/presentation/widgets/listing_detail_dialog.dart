@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import 'package:shared/shared.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tranyx_mobile/core/theme/app_colors.dart';
 import 'package:tranyx_mobile/core/theme/ui_helpers.dart';
@@ -452,6 +453,31 @@ class _ListingDetailDialogState extends ConsumerState<ListingDetailDialog> {
                           ],
                         ],
                       ),
+                      for (final line in EvSpecs.linesFrom(widget.item['evSpecs']))
+                        Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: Row(
+                            children: [
+                              SizedBox(
+                                width: 150,
+                                child: Text(
+                                  line.label,
+                                  style: const TextStyle(fontSize: 12, color: Colors.grey),
+                                ),
+                              ),
+                              Expanded(
+                                child: Text(
+                                  line.value,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: isDarkMode ? Colors.white : Colors.black87,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                     ],
                     const SizedBox(height: 24),
 

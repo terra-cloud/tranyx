@@ -895,6 +895,8 @@ class _BookVehicleModalState extends State<BookVehicleModalComponent> {
                   _specItem('Engine Type', fuelType, 'zap', isDark),
                   _specItem('Year Model', '${r['year'] ?? 'N/A'}', 'calendar', isDark),
                   _specItem('Plate Number', _obscurePlateNumber(r['plateNumber']?.toString()), 'credit-card', isDark),
+                  for (final line in EvSpecs.linesFrom(r['evSpecs']))
+                    _specItem(line.label, line.value, 'zap', isDark, plain: true),
                 ],
               ),
 
@@ -2090,11 +2092,11 @@ class _BookVehicleModalState extends State<BookVehicleModalComponent> {
     return '$obscuredPrefix-$visiblePart';
   }
 
-  Component _specItem(String labelText, String val, String icon, bool isDark) {
+  Component _specItem(String labelText, String val, String icon, bool isDark, {bool plain = false}) {
     return div(classes: 'flex flex-col items-center text-center p-2 rounded-xl ${isDark ? "bg-zinc-900/50" : "bg-white"} border ${isDark ? "border-zinc-800/80" : "border-zinc-200/50"}', [
       lIcon(icon, cls: 'w-4 h-4 text-purple-400 mb-1'),
       span(classes: 'text-[9px] font-medium ${isDark ? "text-zinc-500" : "text-zinc-450"} uppercase tracking-wider', [Component.text(labelText)]),
-      span(classes: 'text-xs font-bold ${isDark ? "text-zinc-250" : "text-zinc-800"} mt-0.5 capitalize', [Component.text(val)]),
+      span(classes: 'text-xs font-bold ${isDark ? "text-zinc-250" : "text-zinc-800"} mt-0.5 ${plain ? "" : "capitalize"}', [Component.text(val)]),
     ]);
   }
 
