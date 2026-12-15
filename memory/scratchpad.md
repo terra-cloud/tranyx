@@ -13,7 +13,7 @@
 
 ## 2026-12-15 rental overlap holds
 - Web and mobile already send a clock time (hour menu / time picker) plus epoch startDate/endDate. The server uses those instants. An 8-hour window is accepted by bookingRequest; the UI still sells 12h/daily/weekly/monthly packages, not a free 8-hour range.
-- Vehicle hold is the real [startAt, endAt). Grace is 1h (listing.turnaroundMs overrides, no UI). Pickups are [05:00, 21:00) Manila. If return+1h is at/after 21:00, the next pickup is the next 05:00.
+- Vehicle hold is the real [startAt, endAt). Grace is 1h (listing.turnaroundMs overrides, no UI). Pickups are [05:00, 22:00) Manila. If return+1h is at/after 22:00, the next pickup is the next 05:00.
 - Property hold is check-in midnight through the midnight after the checkout day. No hour buffer.
 - dateBlocks is server-only. Approve, release, extension endAt, expiry refund, and backfill are later. A hold stays after cancel until those land.
 - Web already shows CloudFunctionException.message on the booking modal. Mobile snackbar shows that message.

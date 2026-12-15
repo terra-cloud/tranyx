@@ -36,12 +36,12 @@ const CLOSED = ['Rejected', 'Cancelled', 'Completed', 'Refunded'];
 const MANILA_OFFSET_MS = 8 * 60 * 60 * 1000;
 /** Pickups are allowed in [open, cutoff) Asia/Manila. */
 export const VEHICLE_PICKUP_OPEN_HOUR = 5;
-export const VEHICLE_PICKUP_CUTOFF_HOUR = 21;
+export const VEHICLE_PICKUP_CUTOFF_HOUR = 22;
 /** Grace after return, and the same gap required before the next pickup. A listing may set turnaroundMs. */
 export const VEHICLE_TURNAROUND_MS = 60 * 60 * 1000;
 export const HOLD_TTL_MS = 24 * 60 * 60 * 1000;
 const OVERLAP_MSG = 'These times overlap an existing booking. Choose a different pickup or return.';
-const PICKUP_WINDOW_MSG = 'Vehicle pickup must start between 5:00 AM and 9:00 PM (Asia/Manila).';
+const PICKUP_WINDOW_MSG = 'Vehicle pickup must start between 5:00 AM and 10:00 PM (Asia/Manila).';
 // Confirmed stays that predate dateBlocks. Pending holds live on the listing; expiry sweep is later.
 const OCCUPIED_REQUEST = new Set([
   'approved', 'rented', 'booked', 'active', 'ongoing',

@@ -307,22 +307,22 @@ describe('rental intervals', () => {
     expect((await bookVehicleAt(at(11, 6), at(11, 7))).ok).toBe(true);
   });
 
-  it('rejects a pickup at 21:00 Manila and allows 20:59; a return may be later', async () => {
-    expect((await bookVehicleAt(at(12, 20, 59), at(12, 23))).ok).toBe(true);
-    const cutoff = await err(bookVehicleAt(at(13, 21), at(13, 23)));
+  it('rejects a pickup at 22:00 Manila and allows 21:59; a return may be later', async () => {
+    expect((await bookVehicleAt(at(12, 21, 59), at(12, 23))).ok).toBe(true);
+    const cutoff = await err(bookVehicleAt(at(13, 22), at(13, 23)));
     expect(cutoff?.code).toBe('failed-precondition');
-    expect(String(cutoff?.message)).toMatch(/5:00 AM and 9:00 PM/);
+    expect(String(cutoff?.message)).toMatch(/5:00 AM and 10:00 PM/);
     const beforeOpen = await err(bookVehicleAt(at(14, 4, 59), at(14, 10)));
-    expect(String(beforeOpen?.message)).toMatch(/5:00 AM and 9:00 PM/);
+    expect(String(beforeOpen?.message)).toMatch(/5:00 AM and 10:00 PM/);
     expect((await bookVehicleAt(at(14, 5), at(14, 10))).ok).toBe(true);
   });
 
-  it('rolls a return whose +1h lands at or after 21:00 to the next 05:00 opening', async () => {
-    const back = manila(2026, 11, 15, 20, 30);
+  it('rolls a return whose +1h lands at or after 22:00 to the next 05:00 opening', async () => {
+    const back = manila(2026, 11, 15, 21, 30);
     expect(earliestPickupAfterReturn(back, 60 * 60 * 1000)).toBe(manila(2026, 11, 16, 5));
     expect(earliestPickupAfterReturn(manila(2026, 11, 11, 14, 30), 60 * 60 * 1000)).toBe(manila(2026, 11, 11, 15, 30));
-    await bookVehicleAt(at(15, 10), at(15, 20, 30));
-    const evening = await err(bookVehicleAt(at(15, 20, 59), at(15, 23)));
+    await bookVehicleAt(at(15, 10), at(15, 21, 30));
+    const evening = await err(bookVehicleAt(at(15, 21, 59), at(15, 23)));
     expect(evening?.code).toBe('failed-precondition');
     expect(String(evening?.message)).toMatch(/overlap/i);
     expect((await bookVehicleAt(at(16, 5), at(16, 9))).ok).toBe(true);
