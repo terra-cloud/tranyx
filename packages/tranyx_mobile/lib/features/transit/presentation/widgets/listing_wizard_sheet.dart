@@ -36,6 +36,13 @@ class _ListingWizardSheetState extends ConsumerState<ListingWizardSheet> {
   VehicleType _selectedVehicleType = VehicleType.car;
   String _fuelType = 'Gasoline';
   String _transmission = 'Automatic';
+  final _batteryKwhController = TextEditingController();
+  final _rangeKmController = TextEditingController();
+  String _connector = '';
+  final _maxAcKwController = TextEditingController();
+  final _maxDcKwController = TextEditingController();
+  final _motorPowerKwController = TextEditingController();
+  String _drivetrain = '';
   final _brandController = TextEditingController();
   final _modelController = TextEditingController();
   final _yearController = TextEditingController();
@@ -143,6 +150,15 @@ class _ListingWizardSheetState extends ConsumerState<ListingWizardSheet> {
         _fuelType = (item['fuelType'] as String?)?.isNotEmpty == true
             ? item['fuelType'] as String
             : 'Gasoline';
+        if (_selectedVehicleType == VehicleType.electric) _fuelType = 'Electric';
+        final specs = item['evSpecs'];
+        _batteryKwhController.text = EvSpecs.fieldText(specs, 'batteryKwh');
+        _rangeKmController.text = EvSpecs.fieldText(specs, 'rangeKm');
+        _connector = EvSpecs.fieldText(specs, 'connector');
+        _maxAcKwController.text = EvSpecs.fieldText(specs, 'maxAcKw');
+        _maxDcKwController.text = EvSpecs.fieldText(specs, 'maxDcKw');
+        _motorPowerKwController.text = EvSpecs.fieldText(specs, 'motorPowerKw');
+        _drivetrain = EvSpecs.fieldText(specs, 'drivetrain');
         _transmission = (item['transmission'] as String?)?.isNotEmpty == true
             ? item['transmission'] as String
             : 'Automatic';
@@ -223,6 +239,11 @@ class _ListingWizardSheetState extends ConsumerState<ListingWizardSheet> {
 
   @override
   void dispose() {
+    _batteryKwhController.dispose();
+    _rangeKmController.dispose();
+    _maxAcKwController.dispose();
+    _maxDcKwController.dispose();
+    _motorPowerKwController.dispose();
     _brandController.dispose();
     _modelController.dispose();
     _yearController.dispose();
@@ -319,6 +340,32 @@ class _ListingWizardSheetState extends ConsumerState<ListingWizardSheet> {
     return cleaned;
   }
 
+  String? _evSpecsError() {
+    return EvSpecs.validate(
+      required: EvSpecs.needsSpecs(_selectedVehicleType, _fuelType),
+      batteryKwh: _batteryKwhController.text,
+      rangeKm: _rangeKmController.text,
+      connector: _connector,
+      maxAcKw: _maxAcKwController.text,
+      maxDcKw: _maxDcKwController.text,
+      motorPowerKw: _motorPowerKwController.text,
+      drivetrain: _drivetrain,
+    );
+  }
+
+  Map<String, dynamic>? _evSpecsMap() {
+    return EvSpecs.toMap(
+      required: EvSpecs.needsSpecs(_selectedVehicleType, _fuelType),
+      batteryKwh: _batteryKwhController.text,
+      rangeKm: _rangeKmController.text,
+      connector: _connector,
+      maxAcKw: _maxAcKwController.text,
+      maxDcKw: _maxDcKwController.text,
+      motorPowerKw: _motorPowerKwController.text,
+      drivetrain: _drivetrain,
+    );
+  }
+
   bool _validateStep1(ScrollController scrollController) {
     setState(() => _error = null);
     if (widget.isProperty) {
@@ -365,6 +412,11 @@ class _ListingWizardSheetState extends ConsumerState<ListingWizardSheet> {
           () => _error =
               'Specifications contain inappropriate language.',
         );
+        return false;
+      }
+      final evError = _evSpecsError();
+      if (evError != null) {
+        setState(() => _error = evError);
         return false;
       }
     }
@@ -591,6 +643,7 @@ class _ListingWizardSheetState extends ConsumerState<ListingWizardSheet> {
           plateNumber: _plateController.text.trim(),
           fuelType: _fuelType,
           transmission: _transmission,
+          evSpecs: _evSpecsMap(),
           interiorPhotoUrl: _photoUrl1Controller.text.trim(),
           frontPhotoUrl: _photoUrl2Controller.text.trim(),
           backPhotoUrl: _photoUrl3Controller.text.trim(),
@@ -968,6 +1021,7 @@ class _ListingWizardSheetState extends ConsumerState<ListingWizardSheet> {
                                 _brandController.text = '';
                                 _modelController.text = '';
                                 _yearController.text = '';
+                                if (val == VehicleType.electric) _fuelType = 'Electric';
                               });
                             }
                           },
@@ -990,6 +1044,7 @@ class _ListingWizardSheetState extends ConsumerState<ListingWizardSheet> {
                         ),
                         const SizedBox(height: 8),
                         DropdownButtonFormField<String>(
+                          key: ValueKey('fuel-${_selectedVehicleType.name}-$_fuelType'),
                           initialValue: _fuelType,
                           decoration: InputDecoration(
                             border: OutlineInputBorder(
@@ -1001,7 +1056,9 @@ class _ListingWizardSheetState extends ConsumerState<ListingWizardSheet> {
                               setState(() => _fuelType = val);
                             }
                           },
-                          items: ['Gasoline', 'Diesel', 'Electric', 'Hybrid']
+                          items: (_selectedVehicleType == VehicleType.electric
+                                  ? ['Electric']
+                                  : ['Gasoline', 'Diesel', 'Electric', 'Hybrid'])
                               .map((f) {
                                 return DropdownMenuItem(
                                   value: f,
@@ -1037,6 +1094,93 @@ class _ListingWizardSheetState extends ConsumerState<ListingWizardSheet> {
                             return DropdownMenuItem(value: t, child: Text(t));
                           }).toList(),
                         ),
+                        if (EvSpecs.needsSpecs(_selectedVehicleType, _fuelType)) ...[
+                          const SizedBox(height: 16),
+                          const Text(
+                            'ELECTRIC VEHICLE SPECS',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.grey,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Battery, range, and charging port are required. The rest are optional.',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: isDarkMode ? Colors.white54 : Colors.black54,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          UIHelpers.buildTextField(
+                            Icons.battery_charging_full,
+                            'Battery capacity (kWh)',
+                            isDarkMode,
+                            controller: _batteryKwhController,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          ),
+                          const SizedBox(height: 12),
+                          UIHelpers.buildTextField(
+                            Icons.route,
+                            'Range per full charge (km)',
+                            isDarkMode,
+                            controller: _rangeKmController,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          ),
+                          const SizedBox(height: 12),
+                          DropdownButtonFormField<String>(
+                            initialValue: _connector.isEmpty ? null : _connector,
+                            decoration: InputDecoration(
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
+                              hintText: 'Charging port',
+                            ),
+                            items: [
+                              ...EvSpecs.connectors,
+                              if (_connector.isNotEmpty && !EvSpecs.connectors.contains(_connector)) _connector,
+                            ].map((c) => DropdownMenuItem(value: c, child: Text(c))).toList(),
+                            onChanged: (val) {
+                              if (val != null) setState(() => _connector = val);
+                            },
+                          ),
+                          const SizedBox(height: 12),
+                          UIHelpers.buildTextField(
+                            Icons.electrical_services,
+                            'Max AC charging (kW, optional)',
+                            isDarkMode,
+                            controller: _maxAcKwController,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          ),
+                          const SizedBox(height: 12),
+                          UIHelpers.buildTextField(
+                            Icons.bolt,
+                            'Max DC fast charging (kW, optional)',
+                            isDarkMode,
+                            controller: _maxDcKwController,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          ),
+                          const SizedBox(height: 12),
+                          UIHelpers.buildTextField(
+                            Icons.speed,
+                            'Motor power (kW, optional)',
+                            isDarkMode,
+                            controller: _motorPowerKwController,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          ),
+                          const SizedBox(height: 12),
+                          DropdownButtonFormField<String>(
+                            initialValue: _drivetrain.isEmpty ? null : _drivetrain,
+                            decoration: InputDecoration(
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
+                              hintText: 'Drivetrain (optional)',
+                            ),
+                            items: [
+                              ...EvSpecs.drivetrains,
+                              if (_drivetrain.isNotEmpty && !EvSpecs.drivetrains.contains(_drivetrain)) _drivetrain,
+                            ].map((d) => DropdownMenuItem(value: d, child: Text(d))).toList(),
+                            onChanged: (val) => setState(() => _drivetrain = val ?? ''),
+                          ),
+                        ],
                         const SizedBox(height: 16),
 
                         // ── Brand Dropdown ──────────────────────────────

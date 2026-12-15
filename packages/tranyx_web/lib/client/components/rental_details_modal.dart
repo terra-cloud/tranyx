@@ -468,6 +468,8 @@ class _RentalDetailsModalState extends State<RentalDetailsModalComponent> {
               _specBadge('settings', (data['transmission'] ?? listingVehicle['transmission'] ?? 'Automatic').toString(), isDark),
               _specBadge('users', '${data['seats'] ?? listingVehicle['seats'] ?? 5} Seats', isDark),
               _specBadge('tag', (data['type'] ?? listingVehicle['type'] ?? 'SUV').toString(), isDark),
+              for (final line in EvSpecs.linesFrom(data['evSpecs'] ?? listingVehicle['evSpecs']))
+                _specBadge('zap', '${line.label}: ${line.value}', isDark),
             ] else ...[
               _specBadge('home', (data['category'] ?? listingProperty['category'] ?? 'Residential').toString(), isDark),
               _specBadge('layers', '${data['bedrooms'] ?? listingProperty['bedrooms'] ?? 1} Bed', isDark),

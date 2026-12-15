@@ -420,6 +420,8 @@ class _RentalDetailsSheetState extends ConsumerState<RentalDetailsSheet> {
                 _specChip(Icons.local_gas_station_rounded, (data['fuelType'] ?? 'Gasoline').toString(), isDarkMode),
                 _specChip(Icons.settings_rounded, (data['transmission'] ?? 'Automatic').toString(), isDarkMode),
                 _specChip(Icons.people_rounded, '${data['seats'] ?? 5} Seats', isDarkMode),
+                for (final line in EvSpecs.linesFrom(data['evSpecs']))
+                  _specChip(Icons.bolt_rounded, '${line.label}: ${line.value}', isDarkMode),
               ] else ...[
                 _specChip(Icons.hotel_rounded, '${data['bedrooms'] ?? 1} Bed', isDarkMode),
                 _specChip(Icons.bathtub_rounded, '${data['bathrooms'] ?? 1} Bath', isDarkMode),

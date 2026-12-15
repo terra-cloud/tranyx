@@ -1194,7 +1194,8 @@ enum VehicleType {
   motorcycle,
   truck,
   suv,
-  van;
+  van,
+  electric;
 
   String get label => name[0].toUpperCase() + name.substring(1);
   String get icon => switch (this) {
@@ -1203,6 +1204,7 @@ enum VehicleType {
     truck => 'truck',
     suv => 'shield',
     van => 'truck',
+    electric => 'zap',
   };
 }
 

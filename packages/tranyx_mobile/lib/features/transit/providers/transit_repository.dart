@@ -1057,6 +1057,9 @@ class TransitRepository {
     if (existing.containsKey('listingFeePaid')) {
       copy['listingFeePaid'] = existing['listingFeePaid'];
     }
+    if (!copy.containsKey('evSpecs') && existing['evSpecs'] != null) {
+      copy['evSpecs'] = FieldValue.delete();
+    }
     await _firestore.collection('rentals').doc(rentalId).update(copy);
   }
 

@@ -24,6 +24,27 @@
       return optionalAddonFeeOk(data, 'carWashFee') && optionalAddonFeeOk(data, 'deliveryFee');
     }
 
+    // Checked on create. A host edit whitelists the key but does not call this again:
+    // the rental update rule is already at the expression cap, and another call turns
+    // the dateBlocks denial into an expression-limit error. fuelType Electric on an
+    // older body type does not require the map.
+    function evSpecsOk(data) {
+      let electric = data.get('type', '') == 'electric' || data.get('vehicleType', '') == 'electric';
+      let missing = !('evSpecs' in data) || data.evSpecs == null;
+      return (!electric || !missing) && (missing || (
+        data.evSpecs is map
+        && data.evSpecs.keys().hasOnly(['batteryKwh', 'rangeKm', 'connector', 'maxAcKw', 'maxDcKw', 'motorPowerKw', 'drivetrain'])
+        && data.evSpecs.keys().hasAll(['batteryKwh', 'rangeKm', 'connector'])
+        && data.evSpecs.batteryKwh is number && data.evSpecs.batteryKwh > 0 && data.evSpecs.batteryKwh <= 500
+        && data.evSpecs.rangeKm is number && data.evSpecs.rangeKm > 0 && data.evSpecs.rangeKm <= 2000
+        && data.evSpecs.connector is string && data.evSpecs.connector.size() > 0 && data.evSpecs.connector.size() <= 40
+        && (!('maxAcKw' in data.evSpecs) || (data.evSpecs.maxAcKw is number && data.evSpecs.maxAcKw >= 0 && data.evSpecs.maxAcKw <= 100))
+        && (!('maxDcKw' in data.evSpecs) || (data.evSpecs.maxDcKw is number && data.evSpecs.maxDcKw >= 0 && data.evSpecs.maxDcKw <= 1000))
+        && (!('motorPowerKw' in data.evSpecs) || (data.evSpecs.motorPowerKw is number && data.evSpecs.motorPowerKw >= 0 && data.evSpecs.motorPowerKw <= 2000))
+        && (!('drivetrain' in data.evSpecs) || (data.evSpecs.drivetrain is string && data.evSpecs.drivetrain.size() > 0 && data.evSpecs.drivetrain.size() <= 20))
+      ));
+    }
+
     // Helper to check if current user is the renter, rentee, or host of an escrow
     function isRentalEscrowParty(data) {
       return ('renterId' in data && data.renterId == request.auth.uid) || 
@@ -37,6 +58,7 @@
       allow read: if !isPartnerToken() || (resource != null && partnerCoversArea(resource.data.get('areaKey', '')));
       allow create: if isActiveUser() && request.resource.data.hostId == request.auth.uid &&
         isValidVehiclePricing(request.resource.data) && vehicleAddonFeesOk(request.resource.data) &&
+        evSpecsOk(request.resource.data) &&
         !hasExactListingLocation(request.resource.data) &&
         !('dateBlocks' in request.resource.data);
       
@@ -57,7 +79,7 @@
             'isListingFeeWaived', 'listingFeePaid', 'areaKey', 'provinceCode', 'cityCode', 'barangayCode', 'createdAt', 'updatedAt',
             // Vehicle specs
             'brand', 'model', 'vehicleModel', 'year', 'type', 'vehicleType',
-            'plateNumber', 'transmission', 'fuelType', 'seatingCapacity',
+            'plateNumber', 'transmission', 'fuelType', 'evSpecs', 'seatingCapacity',
             'mileageLimitPerDay', 'minDriverAge', 'fuelPolicy', 'description', 'features',
             // Pricing & deposit
             'price12h', 'hourlyRate', 'priceDaily', 'PricePerDay', 'pricePerDay',
