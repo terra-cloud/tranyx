@@ -1,8 +1,11 @@
 import { HttpsError } from 'firebase-functions/https';
 import type { Firestore, Transaction } from 'firebase-admin/firestore';
+import { CLAIMABLE, decideWithdrawalClaim, withdrawalStatus } from './claim_decision';
 import {
   CallerAuth, MoneyDeps, Wallet, ledger, notify, numOf, parseId, parseKey, readOpMeta, requireAuth, round2, str, writeOp,
 } from './money';
+
+export { CLAIMABLE };
 
 /**
  * Staff / P2P-agent money operations (TRAD-12, KAN-126/127 blocker "c").
@@ -23,8 +26,6 @@ type Action = (typeof ACTIONS)[number];
 type Doc = Record<string, any>;
 type Role = 'admin' | 'staff' | 'agent';
 
-/** Statuses a queued P2P cashout can be claimed from. PENDING_REVIEW is written by older clients and shown as "waiting agent" (TRAD-12). */
-export const CLAIMABLE = ['WAITING_FOR_AGENT', 'PENDING_REVIEW', 'REQUESTED', 'OPEN', 'PENDING'];
 /** Statuses a cashout can be rejected (refunded) from: queued, claimed, or proof submitted. Never APPROVED / REJECTED / CANCELLED. */
 export const REJECTABLE = [...CLAIMABLE, 'AWAITING_AGENT_PAYMENT', 'PENDING_CONFIRMATION'];
 const ADMIN_ROLES = ['admin', 'super_admin', 'superadmin'];
@@ -242,7 +243,7 @@ export async function staffOps(deps: MoneyDeps, auth: CallerAuth | undefined, da
       if (String(cur.method ?? '').toLowerCase() === 'solana' || cur.payoutMethod === 'Solana') {
         throw new HttpsError('failed-precondition', 'Solana withdrawals are processed automatically.');
       }
-      const status = String(cur.status ?? '').toUpperCase();
+      const status = withdrawalStatus(cur);
       // Claim and reject move or refund the owner's money. Release does not. Self is denied before any write.
       const owner = action === 'releaseClaim' ? str(cur.uid ?? cur.userId, 128) : authoritativeOwner(cur, uid);
       const agentId = str(cur.agentId, 128);
@@ -258,9 +259,16 @@ export async function staffOps(deps: MoneyDeps, auth: CallerAuth | undefined, da
       };
 
       if (action === 'claimWithdrawal') {
-        if (agentId && agentId !== uid) throw new HttpsError('failed-precondition', `Already claimed by ${str(cur.agentName, 80) || 'another agent'}.`, { code: 'CLAIMED_BY_OTHER' });
-        if (status === 'AWAITING_AGENT_PAYMENT' && agentId === uid) return done({ ok: true, id, status, alreadyDone: true }, { withdrawalId: id, owner, amount });
-        if (!CLAIMABLE.includes(status)) throw new HttpsError('failed-precondition', `This cashout is no longer available (status ${status || 'unknown'}).`, { code: 'NOT_CLAIMABLE', status });
+        // Queued statuses (PENDING_REVIEW included) stay claimable even if a previous attempt
+        // wrote agentId and then stopped. Only an in-progress status held by someone else blocks.
+        const decision = decideWithdrawalClaim(cur, uid);
+        if (decision === 'claimed-by-other') {
+          throw new HttpsError('failed-precondition', `Already claimed by ${str(cur.agentName, 80) || 'another agent'}.`, { code: 'CLAIMED_BY_OTHER' });
+        }
+        if (decision === 'already-mine') return done({ ok: true, id, status, alreadyDone: true }, { withdrawalId: id, owner, amount });
+        if (decision !== 'claim') {
+          throw new HttpsError('failed-precondition', `This cashout is no longer available (status ${status || 'unknown'}).`, { code: 'NOT_CLAIMABLE', status });
+        }
         const patch = { status: 'AWAITING_AGENT_PAYMENT', p2pStatus: 'AWAITING_AGENT_PAYMENT', agentId: uid, agentName: staffName, claimedAt: now, updatedAt: now };
         writeAll(patch, { status: 'AWAITING_AGENT_PAYMENT', agentId: uid, agentName: staffName, updatedAt: now,
           desc: `Agent ${staffName} claimed your order and is transferring ₱${amount.toFixed(2)} to your ${cur.paymentMethod ?? 'account'}.` });

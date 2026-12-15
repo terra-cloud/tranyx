@@ -2,6 +2,7 @@
 
 | Timestamp (Asia/Manila) | Target | Status | Notes |
 | --- | --- | --- | --- |
+| 2026-12-08 | TRAD-12 cashout claim | IN REVIEW | `decideWithdrawalClaim` treats PENDING_REVIEW / WAITING_FOR_AGENT as claimable. A leftover agentId on a queued status is not a lock. A real hold (AWAITING_AGENT_PAYMENT plus another agent) still blocks, inside the existing staffOps transaction. No rules change. Treasury signing untouched. |
 | 2026-10-23 12:20 | W30 Rentals Vehicles filters + grid; W40 Messages chips | COMMITTED | Type/distance/price/rent-option filters, 3-col grid, Grid/Map, list-vehicle banner; Messages All/Jobs/Rentals chips |
 | 2026-10-23 12:05 | W10 Dashboard Nyxian shell + wallet row; W20 chrome; W22 blob hero | COMMITTED | Auth sidebar 248/80, Find gigs, Tyxbit mini; live wallet/current gig/stats; Jobs Browse labels/filters; details brand-blob when no photos |
 | 2026-10-23 11:45 | W02–W04 + Forgot auth redesign | COMMITTED | AuthBrandShell + animated brand-blob; full-bleed auth |
