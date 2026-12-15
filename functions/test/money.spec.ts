@@ -392,6 +392,60 @@ describe('rental intervals', () => {
     }
   });
 
+  it('host approve books the hold, refunds an overlapping pending request, and leaves a later one', async () => {
+    const a = await bookVehicleAt(at(10, 8), at(10, 12));
+    const later = await bookVehicleAt(at(10, 14), at(10, 18));
+    await db.doc('users/other').update({ tyxBalance: 1000 });
+    await db.doc('rental_requests/req_overlap_b').set({ rentalId: 'v1', hostId: 'host', renteeId: 'other', status: 'Pending', startDate: at(10, 9), endDate: at(10, 11) });
+    await db.doc('rental_escrows/req_overlap_b').set({ status: 'Held', renteeId: 'other', hostId: 'host', totalPaid: 1030, amount: 1000, bookingFee: 30 });
+    const before = (await db.doc('rentals/v1').get()).get('dateBlocks') as Array<Record<string, unknown>>;
+    await db.doc('rentals/v1').update({ dateBlocks: [...before, { startAt: at(10, 9), endAt: at(10, 11), state: 'hold', requestId: 'req_overlap_b', expiresAt: clock + 24 * HOUR }] });
+    const approved = await bookingAction(deps(), as('host'), { kind: 'vehicle', listingId: 'v1', requestId: a.requestId, idempotencyKey: key(), action: 'approve', allowChat: true });
+    expect(approved.rejectedIds).toContain('req_overlap_b');
+    expect((await db.doc(`rental_requests/${a.requestId}`).get()).get('status')).toBe('Approved');
+    expect((await db.doc('rental_requests/req_overlap_b').get()).get('status')).toBe('Rejected');
+    expect((await db.doc(`rental_requests/${later.requestId}`).get()).get('status')).toBe('Pending');
+    expect((await db.doc('rental_escrows/req_overlap_b').get()).get('status')).toBe('Refunded');
+    expect(await bal('other')).toBe(2030);
+    const listing = (await db.doc('rentals/v1').get()).data()!;
+    const mine = (listing.dateBlocks as Array<Record<string, unknown>>).find((x) => x.requestId === a.requestId);
+    expect(mine).toMatchObject({ state: 'booked', startAt: at(10, 8), endAt: at(10, 12) });
+    expect(mine?.expiresAt).toBeUndefined();
+    expect((listing.dateBlocks as Array<Record<string, unknown>>).some((x) => x.requestId === 'req_overlap_b')).toBe(false);
+    expect((listing.dateBlocks as Array<Record<string, unknown>>).some((x) => x.requestId === later.requestId)).toBe(true);
+    expect(listing.startDate).toBe(at(10, 8));
+    expect(listing.endDate).toBe(at(10, 12));
+    expect(listing.status).toBe('Awaiting Signature');
+    expect((await err(bookingAction(deps(), as('renter'), { kind: 'vehicle', listingId: 'v1', requestId: later.requestId, idempotencyKey: key(), action: 'approve' })))?.code).toBe('permission-denied');
+    expect((await err(bookingAction(deps(), as('other'), { kind: 'vehicle', listingId: 'v1', requestId: later.requestId, idempotencyKey: key(), action: 'approve' })))?.code).toBe('permission-denied');
+    expect((await err(bookingAction(deps(), as('other', { role: 'admin', admin: true }), { kind: 'vehicle', listingId: 'v1', requestId: later.requestId, idempotencyKey: key(), action: 'approve' })))?.code).toBe('permission-denied');
+    expect((await db.doc(`rental_requests/${later.requestId}`).get()).get('status')).toBe('Pending');
+  });
+
+  it('refuses approval over a booked block or an expired hold, and a cancel with no escrow still drops the hold', async () => {
+    const blocked = await bookVehicleAt(at(12, 8), at(12, 12));
+    const blocks = (await db.doc('rentals/v1').get()).get('dateBlocks') as Array<Record<string, unknown>>;
+    await db.doc('rentals/v1').update({ dateBlocks: [...blocks, { startAt: at(12, 9), endAt: at(12, 11), state: 'booked', requestId: 'already' }] });
+    expect((await err(bookingAction(deps(), as('host'), { kind: 'vehicle', listingId: 'v1', requestId: blocked.requestId, idempotencyKey: key(), action: 'approve' })))?.code).toBe('failed-precondition');
+
+    const expired = await bookVehicleAt(at(13, 8), at(13, 12));
+    const live = (await db.doc('rentals/v1').get()).get('dateBlocks') as Array<Record<string, unknown>>;
+    await db.doc('rentals/v1').update({
+      dateBlocks: live.map((b) => b.requestId === expired.requestId ? { ...b, expiresAt: clock - 1 } : b),
+    });
+    expect(String((await err(bookingAction(deps(), as('host'), { kind: 'vehicle', listingId: 'v1', requestId: expired.requestId, idempotencyKey: key(), action: 'approve' })))?.message)).toMatch(/no longer holds/i);
+
+    const bare = await bookVehicleAt(at(14, 8), at(14, 12));
+    await db.doc(`rental_escrows/${bare.requestId}`).delete();
+    const balBefore = await bal('renter');
+    const closed = await bookingAction(deps(), as('renter'), { kind: 'vehicle', listingId: 'v1', requestId: bare.requestId, idempotencyKey: key(), action: 'cancelRequest' });
+    expect(closed.refund).toBe(0);
+    expect(await bal('renter')).toBe(balBefore);
+    expect((await db.doc(`rental_requests/${bare.requestId}`).get()).get('status')).toBe('Cancelled');
+    const left = (await db.doc('rentals/v1').get()).get('dateBlocks') as Array<Record<string, unknown>>;
+    expect(left.some((x) => x.requestId === bare.requestId)).toBe(false);
+  });
+
   it('a per-listing turnaroundMs of 0 allows back-to-back vehicle times', async () => {
     await db.doc('rentals/v1').update({ turnaroundMs: 0 });
     await bookVehicleAt(at(21, 8), at(21, 12));

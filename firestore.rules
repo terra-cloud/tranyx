@@ -838,9 +838,15 @@ service cloud.firestore {
     // (Admin SDK) and bookingAction settles the money from the escrow doc, but it also reads this doc's `status`.
     // A party who could write any status could therefore park a funded booking in a closed state and block the refund
     // or payout. Clients may only: be a party; leave the identity / money fields alone; do the legitimate
-    // transitions (host Pending->Approved, renter ->Booked once approved); and write a closing status
+    // transitions (renter ->Booked once the server has approved); and write a closing status
     // (Rejected / Cancelled / Completed / Refunded) only while NO escrow is held (legacy no-escrow requests).
     // Writes that leave `status` unchanged (e.g. echoing what the callable just set) stay allowed.
+    // Host approve is bookingAction only. Staff client writes cannot promote Pending either.
+    function clientPromotesPending() {
+      return resource != null && resource.data.get('status', '') == 'Pending'
+        && request.resource.data.get('status', '') == 'Approved';
+    }
+
     function requestPartyUpdateOk(escrowPath) {
       let before = resource.data;
       let after = request.resource.data;
@@ -856,7 +862,6 @@ service cloud.firestore {
                             'customerPlatformFeeRate', 'totalCustomerPaid', 'escrowStatus', 'refundAmount', 'createdAt',
                             'carWashFee', 'deliveryFee'])
         && (!changed.hasAny(['status']) || (
-          (after.status == 'Approved' && isHost && before.status == 'Pending') ||
           (after.status == 'Booked' && isRentee && before.status in ['Approved', 'Awaiting Signature']) ||
           (after.status in closing && !escrowHeld && !(before.status in closing)) ||
           (!(after.status in closing) && !(after.status in ['Pending', 'Approved', 'Booked']) && !(before.status in closing))
@@ -870,7 +875,7 @@ service cloud.firestore {
       allow read: if isClaimStaff() || (resource != null && isBookingRequestParty(resource.data)) || (resource != null && partnerCoversArea(resource.data.get('areaKey', '')));
       // Created / deleted only by the bookingRequest callable (Admin SDK) or staff.
       allow create, delete: if isAdminOrStaff();
-      allow update: if (isActiveUser() && requestPartyUpdateOk(/databases/$(database)/documents/rental_escrows/$(requestId))) || isAdminOrStaff();
+      allow update: if !clientPromotesPending() && ((isActiveUser() && requestPartyUpdateOk(/databases/$(database)/documents/rental_escrows/$(requestId))) || isAdminOrStaff());
     }
 
     // Rental Extensions Collection
@@ -1301,7 +1306,7 @@ service cloud.firestore {
       allow read: if isClaimStaff() || (resource != null && isBookingRequestParty(resource.data)) || (resource != null && partnerCoversArea(resource.data.get('areaKey', '')));
       // Created / deleted only by the bookingRequest callable (Admin SDK) or staff. See requestPartyUpdateOk (20_workspace_rentals).
       allow create, delete: if isAdminOrStaff();
-      allow update: if (isActiveUser() && requestPartyUpdateOk(/databases/$(database)/documents/property_escrows/$(requestId))) || isAdminOrStaff();
+      allow update: if !clientPromotesPending() && ((isActiveUser() && requestPartyUpdateOk(/databases/$(database)/documents/property_escrows/$(requestId))) || isAdminOrStaff());
     }
 
     // Property Escrows Collection (Dual-field support for renteeId & renterId)
