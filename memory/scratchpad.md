@@ -5,6 +5,12 @@
 - MapLibre plus Nominatim. The city bounding box from Nominatim search limits the camera, suggestions, and pins. No polygon, so the box is rectangular.
 - Street line and coordinates stay in private/location.
 
+## 2026-12-15 KAN-154 vehicle add-on fees
+- carWashFee is charged on every booking when the host set it. deliveryFee is charged only when the renter chooses delivery (`deliver` on web, `delivery` on mobile).
+- Blank or zero is not charged. The booking function reads the listing, ignores client amounts, and writes the amounts onto the request and escrow.
+- The 3% renter booking fee and the 3% host commission stay on the rental base (rate plus driver). Wash and delivery pass through to the host. The listing fee stays a percent of the daily rate.
+- Editing the listing does not change a booking already created.
+
 ## 2026-12-14 city partner areas
 - Listing areaKey comes from city/municipality or the city named in the address. Lat/lng alone is unmapped.
 - Partners sign in on the admin portal with the email and password an admin set. They are not signed up in the Tranyx app.

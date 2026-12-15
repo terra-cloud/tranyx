@@ -31,4 +31,5 @@
 | 2026-11-23 | TRAD-15 partner verify and share | IN PROGRESS | Partners sign in with an initial password, must verify email, and the revenue callable returns only their partnerShare. |
 | 2026-12-14 | TRAD-15 partner area on listings | IN PROGRESS | Jobs, vehicle listings, and property listings store areaKey from the address at create. Coordinates-only rows stay unmapped. Partner sign-in stays the admin portal account an admin creates. |
 | 2026-12-14 | TRAD-15 province in areaKey | DONE | areaKey was province-place. ñ, Sto./Sta., and City of X fold to the PSGC city. |
-| 2026-12-15 | PSGC city codes | IN PROGRESS | areaKey is the city code. Barangays load per city from hosting. The map uses Nominatim's bounding box. Street and coordinates stay private. |
+| 2026-12-15 | PSGC city codes | IN PROGRESS | areaKey is the city code. Barangays load from one file per province. The map uses Nominatim's bounding box. Street and coordinates stay private. |
+| 2026-12-15 | KAN-154 vehicle car wash and delivery fees | COMMITTED | Optional fixed carWashFee and deliveryFee on vehicle listings. Server snapshots them on the booking. 3% booking fee and host commission stay on the rental base. |

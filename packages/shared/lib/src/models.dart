@@ -2,6 +2,7 @@
 import 'enums.dart';
 import 'property_pricing_model.dart';
 import 'date_utils.dart';
+import 'vehicle_pricing_validator.dart';
 
 export 'enums.dart';
 export 'property_pricing_model.dart';
@@ -1051,6 +1052,12 @@ class VehicleRental {
   final String driverNote;
   final String driverLicenseNumber;
 
+  /// Fixed fee charged on every booking. 0 means the host does not charge it.
+  final double carWashFee;
+
+  /// Fixed fee charged only when the renter chooses delivery. 0 means not offered.
+  final double deliveryFee;
+
   // Renter and active booking info
   final String? renteeId;
   final String? renteeName;
@@ -1117,6 +1124,8 @@ class VehicleRental {
     this.driverDailyPrice = 0.0,
     this.driverNote = '',
     this.driverLicenseNumber = '',
+    this.carWashFee = 0.0,
+    this.deliveryFee = 0.0,
     this.renteeId,
     this.renteeName,
     this.renteePhotoUrl,
@@ -1184,6 +1193,8 @@ class VehicleRental {
       'driverDailyPrice': driverDailyPrice,
       'driverNote': driverNote,
       'driverLicenseNumber': driverLicenseNumber,
+      'carWashFee': carWashFee,
+      'deliveryFee': deliveryFee,
       'renteeId': renteeId,
       'renteeName': renteeName,
       'renteePhotoUrl': renteePhotoUrl,
@@ -1260,6 +1271,8 @@ class VehicleRental {
       driverDailyPrice: (map['driverDailyPrice'] as num?)?.toDouble() ?? 0.0,
       driverNote: map['driverNote'] ?? '',
       driverLicenseNumber: map['driverLicenseNumber'] ?? '',
+      carWashFee: VehiclePricingRules.readAddonFee(map['carWashFee']),
+      deliveryFee: VehiclePricingRules.readAddonFee(map['deliveryFee']),
       renteeId: map['renteeId'],
       renteeName: map['renteeName'],
       renteePhotoUrl: map['renteePhotoUrl'],
@@ -1325,6 +1338,8 @@ class VehicleRental {
     double? driverDailyPrice,
     String? driverNote,
     String? driverLicenseNumber,
+    double? carWashFee,
+    double? deliveryFee,
     String? renteeId,
     String? renteeName,
     String? renteePhotoUrl,
@@ -1386,6 +1401,8 @@ class VehicleRental {
       driverDailyPrice: driverDailyPrice ?? this.driverDailyPrice,
       driverNote: driverNote ?? this.driverNote,
       driverLicenseNumber: driverLicenseNumber ?? this.driverLicenseNumber,
+      carWashFee: carWashFee ?? this.carWashFee,
+      deliveryFee: deliveryFee ?? this.deliveryFee,
       renteeId: renteeId ?? this.renteeId,
       renteeName: renteeName ?? this.renteeName,
       renteePhotoUrl: renteePhotoUrl ?? this.renteePhotoUrl,
@@ -1450,6 +1467,9 @@ class VehicleRental {
       renteeLicenseNumber: req['renteeLicenseNumber'] as String? ?? req['renterLicenseNumber'] as String? ?? baseListing.renteeLicenseNumber,
       signedAt: sigTime ?? baseListing.signedAt,
       hireWithDriver: req['hireWithDriver'] as bool? ?? baseListing.hireWithDriver,
+      // A booking keeps the fees it was charged. A request from before this field existed was charged nothing.
+      carWashFee: req.containsKey('carWashFee') ? VehiclePricingRules.readAddonFee(req['carWashFee']) : 0,
+      deliveryFee: req.containsKey('deliveryFee') ? VehiclePricingRules.readAddonFee(req['deliveryFee']) : 0,
       renteeIsVerified: req['renteeIsVerified'] as bool? ?? baseListing.renteeIsVerified,
       renteeVerificationStatus: req['renteeVerificationStatus'] as String? ?? baseListing.renteeVerificationStatus,
       renteeVerificationTier: req['renteeVerificationTier'] as String? ?? baseListing.renteeVerificationTier,

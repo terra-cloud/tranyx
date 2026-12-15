@@ -159,6 +159,18 @@ class _BookVehicleModalState extends State<BookVehicleModalComponent> {
     return driverDaily * effectiveDays;
   }
 
+  double _listedFee(String key) {
+    final r = component.appState.selectedRentalData;
+    if (r == null) return 0;
+    return VehiclePricingRules.readAddonFee(r[key]);
+  }
+
+  /// Charged on every booking when the host set it.
+  double get _carWashFee => _listedFee('carWashFee');
+
+  /// Charged only when this booking chose delivery.
+  double get _deliveryFee => _rentalType == 'deliver' ? _listedFee('deliveryFee') : 0;
+
   double get _totalPrice {
     return _basePrice + _driverPrice;
   }
@@ -188,7 +200,7 @@ class _BookVehicleModalState extends State<BookVehicleModalComponent> {
 
   double get _discountAmount => _promoResult.discountAmount;
   double get _bookingFee => _promoResult.finalPlatformFee;
-  double get _totalCustomerPays => _promoResult.finalCustomerAmount;
+  double get _totalCustomerPays => _promoResult.finalCustomerAmount + _carWashFee + _deliveryFee;
 
   DateTime _computeEndDateFor(DateTime start) {
     switch (_selectedPackage) {
@@ -900,11 +912,31 @@ class _BookVehicleModalState extends State<BookVehicleModalComponent> {
                 final isWeeklyValid = weekly > 0 && daily > 0 && weekly >= VehiclePricingRules.getMinWeeklyRate(daily) && weekly > daily;
                 final isMonthlyValid = monthly > 0 && daily > 0 && monthly >= VehiclePricingRules.getMinMonthlyRate(daily) && (weekly <= 0 || monthly > weekly);
 
-                return div(classes: 'grid grid-cols-2 gap-3', [
-                  _packageOption('12h', '12 Hours', p12h, isDark, isValid: is12hValid),
-                  _packageOption('Daily', 'Daily', daily, isDark, isValid: isDailyValid),
-                  _packageOption('Weekly', 'Weekly', weekly, isDark, isValid: isWeeklyValid),
-                  _packageOption('Monthly', 'Monthly', monthly, isDark, isValid: isMonthlyValid),
+                return div([
+                  div(classes: 'grid grid-cols-2 gap-3', [
+                    _packageOption('12h', '12 Hours', p12h, isDark, isValid: is12hValid),
+                    _packageOption('Daily', 'Daily', daily, isDark, isValid: isDailyValid),
+                    _packageOption('Weekly', 'Weekly', weekly, isDark, isValid: isWeeklyValid),
+                    _packageOption('Monthly', 'Monthly', monthly, isDark, isValid: isMonthlyValid),
+                  ]),
+                  if (_listedFee('carWashFee') > 0 || _listedFee('deliveryFee') > 0)
+                    div(
+                      classes:
+                          'mt-4 p-4 rounded-2xl border space-y-2 ${isDark ? "border-zinc-800 bg-zinc-950/40" : "border-zinc-200 bg-zinc-50/50"}',
+                      [
+                        p(classes: 'text-xs font-bold uppercase tracking-wider text-zinc-500', [
+                          Component.text('Listed charges'),
+                        ]),
+                        _chargeRow('Daily Rental Rate', daily, isDark),
+                        if (_listedFee('carWashFee') > 0) _chargeRow('Car Wash Fee', _listedFee('carWashFee'), isDark),
+                        if (_listedFee('deliveryFee') > 0) _chargeRow('Delivery Fee', _listedFee('deliveryFee'), isDark),
+                        p(classes: 'text-[11px] ${isDark ? "text-zinc-400" : "text-zinc-500"}', [
+                          Component.text(
+                            'Car wash is added to every booking. Delivery is added only if you choose Delivery.',
+                          ),
+                        ]),
+                      ],
+                    ),
                 ]);
               }(),
 
@@ -1137,12 +1169,14 @@ class _BookVehicleModalState extends State<BookVehicleModalComponent> {
                 ),
                 button(
                   classes:
-                      'py-3.5 rounded-2xl font-bold text-sm flex items-center justify-center gap-2.5 transition-all border-0 outline-none cursor-pointer '
+                      'py-3.5 px-2 rounded-2xl font-bold text-sm flex flex-wrap items-center justify-center gap-2 text-center transition-all border-0 outline-none cursor-pointer '
                       '${_rentalType == 'deliver' ? "bg-purple-500 text-white shadow-lg shadow-purple-500/20" : (isDark ? "bg-zinc-800 text-zinc-300 hover:bg-zinc-700 border border-zinc-700" : "bg-zinc-150 text-zinc-700 hover:bg-zinc-200 border border-zinc-200")}',
                   events: {'click': (_) => setState(() => _rentalType = 'deliver')},
                   [
                     lIcon('truck', cls: 'w-4 h-4'),
-                    Component.text('Delivery'),
+                    Component.text(_listedFee('deliveryFee') > 0
+                        ? 'Delivery · ₱${_listedFee('deliveryFee').toStringAsFixed(0)}'
+                        : 'Delivery'),
                   ],
                 ),
               ]),
@@ -1275,7 +1309,9 @@ class _BookVehicleModalState extends State<BookVehicleModalComponent> {
                   rentalMultiplier: _quantity,
                   startDate: _startDate,
                   endDate: _computedEndDate,
-                  totalCost: _totalPrice,
+                  totalCost: _totalPrice + _carWashFee + _deliveryFee,
+                  carWashFee: _carWashFee,
+                  deliveryFee: _deliveryFee,
                   hireWithDriver: _hireWithDriver,
                   pickupAddress: r['pickupAddress'] ?? '',
                   pickupLat: (r['pickupLat'] as num?)?.toDouble() ?? 0.0,
@@ -1375,6 +1411,16 @@ class _BookVehicleModalState extends State<BookVehicleModalComponent> {
                     span([Component.text('Driver Service (Included)')]),
                     span(classes: 'font-bold', [Component.text('₱ ${_driverPrice.toStringAsFixed(2)}')]),
                   ]),
+                if (_carWashFee > 0)
+                  div(classes: 'flex justify-between text-sm', [
+                    span(classes: isDark ? 'text-zinc-400' : 'text-zinc-600', [Component.text('Car Wash Fee')]),
+                    span(classes: 'font-bold', [Component.text('₱ ${_carWashFee.toStringAsFixed(2)}')]),
+                  ]),
+                if (_deliveryFee > 0)
+                  div(classes: 'flex justify-between text-sm', [
+                    span(classes: isDark ? 'text-zinc-400' : 'text-zinc-600', [Component.text('Delivery Fee')]),
+                    span(classes: 'font-bold', [Component.text('₱ ${_deliveryFee.toStringAsFixed(2)}')]),
+                  ]),
                 div(classes: 'flex justify-between text-sm', [
                   span(classes: isDark ? 'text-zinc-400' : 'text-zinc-600', [
                     Component.text('TRANYX Platform Fee (3%)'),
@@ -1403,7 +1449,7 @@ class _BookVehicleModalState extends State<BookVehicleModalComponent> {
                 div(classes: 'flex justify-between text-xs ${isDark ? "text-zinc-500" : "text-zinc-400"} pt-1', [
                   span([Component.text('Host Settlement (100% Guaranteed)')]),
                   span(classes: 'font-bold text-emerald-500', [
-                    Component.text('₱ ${_totalPrice.toStringAsFixed(2)}'),
+                    Component.text('₱ ${(_totalPrice + _carWashFee + _deliveryFee).toStringAsFixed(2)}'),
                   ]),
                 ]),
               ]),
@@ -1982,6 +2028,13 @@ class _BookVehicleModalState extends State<BookVehicleModalComponent> {
     final m = dt.month.toString().padLeft(2, '0');
     final d = dt.day.toString().padLeft(2, '0');
     return '$y-$m-$d';
+  }
+
+  Component _chargeRow(String label, double amount, bool isDark) {
+    return div(classes: 'flex items-center justify-between gap-3 text-sm', [
+      span(classes: isDark ? 'text-zinc-300' : 'text-zinc-700', [Component.text(label)]),
+      span(classes: 'font-bold whitespace-nowrap', [Component.text('₱${amount.toStringAsFixed(0)}')]),
+    ]);
   }
 
   Component _packageOption(String id, String labelText, double price, bool isDark, {bool isValid = true}) {

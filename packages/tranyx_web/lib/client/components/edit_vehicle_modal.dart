@@ -111,6 +111,8 @@ class _EditVehicleModalState extends State<EditVehicleModalComponent> {
   String _priceWeekly = '';
   String _priceMonthly = '';
   String _extensionPenaltyPerHour = '';
+  String _carWashFee = '';
+  String _deliveryFee = '';
 
   // Location
   String _pickupAddress = '';
@@ -187,6 +189,10 @@ class _EditVehicleModalState extends State<EditVehicleModalComponent> {
       _priceWeekly = weekly > 0 ? weekly.toStringAsFixed(0) : '';
       _priceMonthly = monthly > 0 ? monthly.toStringAsFixed(0) : '';
       _extensionPenaltyPerHour = ext > 0 ? ext.toStringAsFixed(0) : '';
+      final wash = VehiclePricingRules.readAddonFee(r['carWashFee']);
+      final delivery = VehiclePricingRules.readAddonFee(r['deliveryFee']);
+      _carWashFee = wash > 0 ? _feeFieldText(wash) : '';
+      _deliveryFee = delivery > 0 ? _feeFieldText(delivery) : '';
 
       // Driver
       _offersDriver = r['offersDriver'] == true;
@@ -282,6 +288,11 @@ class _EditVehicleModalState extends State<EditVehicleModalComponent> {
       setState(() => _error = pricingValidation.errorMessage);
       return;
     }
+    final addonError = _addonFeeError();
+    if (addonError != null) {
+      setState(() => _error = addonError);
+      return;
+    }
     if (_contractType == 'Custom Contract' && _customTerms.trim().isEmpty) {
       setState(() => _error = 'Please enter your custom contract terms.');
       return;
@@ -358,6 +369,8 @@ class _EditVehicleModalState extends State<EditVehicleModalComponent> {
         driverDailyPrice: double.tryParse(_driverDailyPrice) ?? 0.0,
         driverNote: _driverNote,
         driverLicenseNumber: _driverLicenseNumber,
+        carWashFee: VehiclePricingRules.parseAddonFee(_carWashFee),
+        deliveryFee: VehiclePricingRules.parseAddonFee(_deliveryFee),
       );
 
       final extraPhotosList = _imageUrls.length > 3
@@ -438,6 +451,11 @@ class _EditVehicleModalState extends State<EditVehicleModalComponent> {
       );
       if (!pricingValidation.isValid) {
         setState(() => _error = pricingValidation.errorMessage);
+        return;
+      }
+      final addonError = _addonFeeError();
+      if (addonError != null) {
+        setState(() => _error = addonError);
         return;
       }
       if (_offersDriver) {
@@ -836,6 +854,29 @@ class _EditVehicleModalState extends State<EditVehicleModalComponent> {
                     ),
                   ]);
                 }(),
+                div(classes: 'grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4', [
+                  _inputField(
+                    'Car Wash Fee (Optional)',
+                    _carWashFee,
+                    (v) => setState(() => _carWashFee = v),
+                    isDark,
+                    placeholder: '0',
+                    type: InputType.number,
+                  ),
+                  _inputField(
+                    'Delivery Fee (Optional)',
+                    _deliveryFee,
+                    (v) => setState(() => _deliveryFee = v),
+                    isDark,
+                    placeholder: '0',
+                    type: InputType.number,
+                  ),
+                ]),
+                p(classes: 'text-xs mt-2 ${isDark ? "text-zinc-400" : "text-zinc-500"}', [
+                  Component.text(
+                    'Leave blank or 0 if you do not charge it. Car wash is added to every booking. Delivery is added only when the renter chooses delivery.',
+                  ),
+                ]),
                 div(classes: 'mt-4', [
                   _inputField(
                     'Late Penalty (Per Hour)',
@@ -1016,6 +1057,8 @@ class _EditVehicleModalState extends State<EditVehicleModalComponent> {
                             priceMonthly: double.tryParse(_priceMonthly) ?? 0,
                             extensionRatePerHour: double.tryParse(_extensionPenaltyPerHour) ?? 0,
                             latePenaltyRatePerHour: double.tryParse(_extensionPenaltyPerHour) ?? 0,
+                            carWashFee: VehiclePricingRules.parseAddonFee(_carWashFee),
+                            deliveryFee: VehiclePricingRules.parseAddonFee(_deliveryFee),
                             status: 'Available',
                             fuelType: _fuelType,
                             transmission: _transmission,
@@ -1313,6 +1356,15 @@ class _EditVehicleModalState extends State<EditVehicleModalComponent> {
         ),
       ],
     );
+  }
+
+  String? _addonFeeError() {
+    return VehiclePricingRules.addonFeeError('Car Wash Fee', _carWashFee) ??
+        VehiclePricingRules.addonFeeError('Delivery Fee', _deliveryFee);
+  }
+
+  String _feeFieldText(double n) {
+    return n == n.truncateToDouble() ? n.toStringAsFixed(0) : n.toString();
   }
 
   Component _inputField(

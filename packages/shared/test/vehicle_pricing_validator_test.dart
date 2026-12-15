@@ -137,4 +137,22 @@ void main() {
       expect(res.totalBasePrice, equals(10500.0));
     });
   });
+
+  group('Optional car wash and delivery fees', () {
+    test('blank and zero are not charged', () {
+      expect(VehiclePricingRules.addonFeeError('Car Wash Fee', ''), isNull);
+      expect(VehiclePricingRules.addonFeeError('Delivery Fee', '0'), isNull);
+      expect(VehiclePricingRules.parseAddonFee(''), 0);
+      expect(VehiclePricingRules.parseAddonFee('0'), 0);
+      expect(VehiclePricingRules.readAddonFee(null), 0);
+      expect(VehiclePricingRules.readAddonFee(0), 0);
+    });
+
+    test('a positive amount is kept and a negative amount is rejected', () {
+      expect(VehiclePricingRules.parseAddonFee('300'), 300);
+      expect(VehiclePricingRules.readAddonFee(200), 200);
+      expect(VehiclePricingRules.addonFeeError('Car Wash Fee', '-5'), contains('cannot be negative'));
+      expect(VehiclePricingRules.addonFeeError('Delivery Fee', 'nope'), contains('must be a number'));
+    });
+  });
 }
