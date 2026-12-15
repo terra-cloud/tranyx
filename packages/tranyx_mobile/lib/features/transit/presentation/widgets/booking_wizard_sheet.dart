@@ -56,6 +56,7 @@ class _BookingWizardSheetState extends ConsumerState<BookingWizardSheet> {
     if (candidate.hour == 0) {
       candidate = DateTime(now.year, now.month, now.day + 1, 9, 0);
     }
+    if (!widget.isProperty) candidate = clampVehiclePickup(candidate);
     while (true) {
       if (!_isDateBooked(candidate)) {
         return candidate;
@@ -167,6 +168,7 @@ class _BookingWizardSheetState extends ConsumerState<BookingWizardSheet> {
     if (_startDate.hour == 0) {
       _startDate = DateTime(now.year, now.month, now.day + 1, 9, 0);
     }
+    if (!widget.isProperty) _startDate = clampVehiclePickup(_startDate);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _loadAutoApplyPromo();
       _loadApprovedRequests();
@@ -827,6 +829,14 @@ class _BookingWizardSheetState extends ConsumerState<BookingWizardSheet> {
                                       helpText: 'Select Start Time',
                                     );
                                     if (picked != null) {
+                                      if (!widget.isProperty && !isVehiclePickupHourAllowed(picked.hour)) {
+                                        ScaffoldMessenger.of(context).showSnackBar(
+                                          const SnackBar(
+                                            content: Text('Vehicle pickup must start between 6:00 AM and 9:00 PM.'),
+                                          ),
+                                        );
+                                        return;
+                                      }
                                       setState(() {
                                         _startDate = DateTime(
                                           _startDate.year,
@@ -1529,7 +1539,7 @@ class _BookingWizardSheetState extends ConsumerState<BookingWizardSheet> {
                                           context,
                                         ).showSnackBar(
                                           SnackBar(
-                                            content: Text('Booking failed: $e'),
+                                            content: Text(e is CloudFunctionException ? e.message : 'Booking failed: $e'),
                                           ),
                                         );
                                       }

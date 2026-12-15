@@ -712,9 +712,11 @@ service cloud.firestore {
       allow read: if !isPartnerToken() || (resource != null && partnerCoversArea(resource.data.get('areaKey', '')));
       allow create: if isActiveUser() && request.resource.data.hostId == request.auth.uid &&
         isValidVehiclePricing(request.resource.data) && vehicleAddonFeesOk(request.resource.data) &&
-        !hasExactListingLocation(request.resource.data);
+        !hasExactListingLocation(request.resource.data) &&
+        !('dateBlocks' in request.resource.data);
       
-      allow update: if !listingUpdateTouchesExactLocation() && (
+      allow update: if !listingUpdateTouchesExactLocation() &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['dateBlocks']) && (
         // 1. Host (Vehicle Owner): Can update vehicle/price details & accept bookings when not actively rented
         (isActiveUser() && resource.data.hostId == request.auth.uid && 
           request.resource.data.hostId == resource.data.hostId &&
@@ -950,7 +952,7 @@ service cloud.firestore {
           'creatorName', 'creatorType', 'createdAt', 'updatedAt',
           'acknowledgmentDeadline', 'acknowledgmentSlaMinutes', 'acknowledgmentCategory',
           'acknowledgmentStatus', 'acknowledgedAt', 'hiredAt', 'acknowledgmentReminderSent',
-          'areaKey', 'provinceCode', 'cityCode', 'barangayCode', 'listingFeePaid',
+          'areaKey', 'provinceCode', 'cityCode', 'barangayCode', 'listingFeePaid'
         ])) ||
         // 1b. Creator (Employer): Resetting, re-opening or cancelling an unacknowledged or expired job
         (isCreator &&
@@ -1184,9 +1186,11 @@ service cloud.firestore {
     match /properties/{propertyId} {
       allow read: if !isPartnerToken() || (resource != null && partnerCoversArea(resource.data.get('areaKey', '')));
       allow create: if isActiveUser() && request.resource.data.hostId == request.auth.uid &&
-        !hasExactListingLocation(request.resource.data);
+        !hasExactListingLocation(request.resource.data) &&
+        !('dateBlocks' in request.resource.data);
       
-      allow update: if !listingUpdateTouchesExactLocation() && (
+      allow update: if !listingUpdateTouchesExactLocation() &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['dateBlocks']) && (
         // 1. Host (Property Owner): Can update property details & accept bookings when not actively rented
         (isActiveUser() && resource.data.hostId == request.auth.uid && 
           request.resource.data.hostId == resource.data.hostId &&

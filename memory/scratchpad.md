@@ -11,6 +11,13 @@
 - The 3% renter booking fee and the 3% host commission stay on the rental base (rate plus driver). Wash and delivery pass through to the host. The listing fee stays a percent of the daily rate.
 - Editing the listing does not change a booking already created.
 
+## 2026-12-15 rental overlap holds
+- Web and mobile already send a clock time (hour menu / time picker) plus epoch startDate/endDate. The server uses those instants. An 8-hour window is accepted by bookingRequest; the UI still sells 12h/daily/weekly/monthly packages, not a free 8-hour range.
+- Vehicle hold is the real [startAt, endAt). Grace is 1h (listing.turnaroundMs overrides, no UI). If return+1h is at/after 21:00 Manila, the next pickup is the next 06:00. 06:00 opening is a placeholder.
+- Property hold is check-in midnight through the midnight after the checkout day. No hour buffer.
+- dateBlocks is server-only. Approve, release, extension endAt, expiry refund, and backfill are later. A hold stays after cancel until those land.
+- Web already shows CloudFunctionException.message on the booking modal. Mobile snackbar shows that message.
+
 ## 2026-12-14 city partner areas
 - Listing areaKey comes from city/municipality or the city named in the address. Lat/lng alone is unmapped.
 - Partners sign in on the admin portal with the email and password an admin set. They are not signed up in the Tranyx app.
