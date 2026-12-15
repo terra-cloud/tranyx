@@ -1,3 +1,5 @@
+import 'map_bounds.dart';
+
 class GeolocationResult {
   final double? lat;
   final double? lng;
@@ -52,7 +54,10 @@ void panTo(String elementId, double lat, double lng, {double? bearing, double? p
 void destroyMap(String elementId) {}
 void clearRoute(String elementId) {}
 Future<String> reverseGeocode(double lat, double lng) async => '$lat, $lng';
-Future<List<Map<String, dynamic>>> searchAddress(String query) async => [];
+Future<MapAreaBounds?> boundsForPlace(String query) async => null;
+void limitMapToBounds(String elementId, MapAreaBounds box) {}
+void clearMapBounds(String elementId) {}
+Future<List<Map<String, dynamic>>> searchAddress(String query, {MapAreaBounds? within}) async => [];
 ({double lat, double lng})? getMapCenter(String elementId) => null;
 void invalidateMapSize(String elementId) {}
 void openOSMNavigation(double destLat, double destLng) {}

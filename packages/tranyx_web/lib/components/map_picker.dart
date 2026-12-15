@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:jaspr/jaspr.dart';
 import 'package:jaspr/dom.dart';
 import 'package:web/web.dart' as web;
+import '../services/map_bounds.dart';
 import '../services/map_interop.dart';
 import '../services/web_interop.dart';
 import 'map_container.dart';
@@ -29,6 +30,9 @@ class _MapPickerState extends State<MapPickerComponent> {
   String _searchQuery = '';
   bool _isSearching = false;
   List<Map<String, dynamic>> _searchResults = [];
+  MapAreaBounds? _bounds;
+  String _appliedKey = '';
+  bool _boundsReady = false;
 
   @override
   void initState() {
@@ -64,9 +68,13 @@ class _MapPickerState extends State<MapPickerComponent> {
     invalidateMapSize(_mapId);
     print('DEBUG: invalidateMapSize called');
 
+    if (component.state.areaCityCode.isNotEmpty || component.state.areaProvinceName.isNotEmpty) {
+      await _applyAreaBounds();
+    }
+
     // Try to get user's real position for initial centre
     final pos = await getCurrentPosition();
-    if (pos != null) {
+    if (pos != null && _bounds == null) {
       panTo(_mapId, pos.lat, pos.lng);
       print('DEBUG: panned to position: ${pos.lat}, ${pos.lng}');
       invalidateMapSize(_mapId);
@@ -86,6 +94,10 @@ class _MapPickerState extends State<MapPickerComponent> {
 
     final lat = center.lat;
     final lng = center.lng;
+    if (!_pinAllowed(lat, lng)) {
+      setState(() => _confirming = false);
+      return;
+    }
 
     final address = await reverseGeocode(lat, lng);
     final s = component.state;
@@ -151,7 +163,7 @@ class _MapPickerState extends State<MapPickerComponent> {
     setState(() => _geolocating = true);
     component.state.isLocationEnabled = true;
     final pos = await getCurrentPosition();
-    if (pos != null) {
+    if (pos != null && _pinAllowed(pos.lat, pos.lng)) {
       panTo(_mapId, pos.lat, pos.lng);
       component.state.userLatitude = pos.lat;
       component.state.userLongitude = pos.lng;
@@ -167,7 +179,10 @@ class _MapPickerState extends State<MapPickerComponent> {
       _searchResults = [];
     });
     try {
-      final results = await searchAddress(query);
+      final results = await searchAddress(query, within: _bounds);
+      if (results.isEmpty && _bounds != null) {
+        setState(() => _statusMsg = _outsideMessage('No matches'));
+      }
       setState(() {
         _searchResults = results;
       });
@@ -188,6 +203,7 @@ class _MapPickerState extends State<MapPickerComponent> {
       final lat = double.tryParse(latStr);
       final lng = double.tryParse(lonStr);
       if (lat != null && lng != null) {
+        if (!_pinAllowed(lat, lng)) return;
         panTo(_mapId, lat, lng);
         setState(() {
           _searchResults = [];
@@ -199,10 +215,80 @@ class _MapPickerState extends State<MapPickerComponent> {
     }
   }
 
+  String get _areaKey => '${component.state.areaProvinceCode}|${component.state.areaCityCode}|${component.state.areaProvinceName}|${component.state.areaCityName}';
+
+  String _placeLabel() {
+    final city = component.state.areaCityName.trim();
+    final province = component.state.areaProvinceName.trim();
+    if (city.isNotEmpty && province.isNotEmpty) return '$city, $province';
+    return city.isNotEmpty ? city : province;
+  }
+
+  String _outsideMessage(String what) {
+    final place = _placeLabel();
+    if (place.isEmpty) return '$what is outside the selected area.';
+    return '$what is outside $place. Pick a point inside that area.';
+  }
+
+  bool _pinAllowed(double lat, double lng) {
+    final place = _placeLabel();
+    if (place.isEmpty) return true;
+    if (_bounds == null) {
+      if (!_boundsReady) {
+        setState(() => _statusMsg = 'Waiting for the $place map boundary.');
+        return false;
+      }
+      setState(() => _statusMsg = 'The map could not load a boundary for $place, so this pin was not saved.');
+      return false;
+    }
+    if (_bounds!.contains(lat, lng)) return true;
+    setState(() => _statusMsg = _outsideMessage('That pin'));
+    return false;
+  }
+
+  Future<void> _applyAreaBounds() async {
+    final key = _areaKey;
+    _appliedKey = key;
+    final place = _placeLabel();
+    if (place.isEmpty) {
+      _bounds = null;
+      _boundsReady = true;
+      clearMapBounds(_mapId);
+      return;
+    }
+    final box = await boundsForPlace('$place, Philippines');
+    if (!mounted || _appliedKey != key) return;
+    _bounds = box;
+    _boundsReady = true;
+    if (box == null) {
+      clearMapBounds(_mapId);
+      setState(() => _statusMsg = 'The map could not load a boundary for $place. A pin cannot be saved until it does.');
+      return;
+    }
+    limitMapToBounds(_mapId, box);
+    final pin = component.state.pickupLat;
+    final pinLng = component.state.pickupLng;
+    if (pin != null && pinLng != null && !box.contains(pin, pinLng)) {
+      component.state.setState(() {
+        component.state.pickupLat = null;
+        component.state.pickupLng = null;
+        component.state.pickupAddress = '';
+      });
+      setState(() => _statusMsg = _outsideMessage('The previous pin'));
+      return;
+    }
+    setState(() => _statusMsg = 'Map limited to $place.');
+  }
+
   @override
   Component build(BuildContext context) {
     final s = component.state;
     final isDark = s.isDark;
+    final key = _areaKey;
+    if (_ready && key != _appliedKey) {
+      _appliedKey = key;
+      Future.microtask(_applyAreaBounds);
+    }
 
     return div(classes: 'space-y-4', [
       // Status bar

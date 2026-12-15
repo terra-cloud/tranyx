@@ -515,6 +515,17 @@ class _ManageVehicleModalState extends State<ManageVehicleModalComponent> {
                       Component.text('Daily Rate'),
                     ]),
                     h3(classes: 'text-lg font-extrabold', [Component.text('₱$dailyRate/day')]),
+                    if (VehiclePricingRules.readAddonFee(r['carWashFee']) > 0 || VehiclePricingRules.readAddonFee(r['deliveryFee']) > 0)
+                      p(classes: 'text-[11px] text-zinc-500 mt-1', [
+                        Component.text(
+                          [
+                            if (VehiclePricingRules.readAddonFee(r['carWashFee']) > 0)
+                              'Car wash ₱${VehiclePricingRules.readAddonFee(r['carWashFee']).toStringAsFixed(0)}',
+                            if (VehiclePricingRules.readAddonFee(r['deliveryFee']) > 0)
+                              'Delivery ₱${VehiclePricingRules.readAddonFee(r['deliveryFee']).toStringAsFixed(0)}',
+                          ].join(' · '),
+                        ),
+                      ]),
                   ]),
                 ],
               ),

@@ -2,7 +2,7 @@ import { FieldPath, type Firestore, type Transaction } from 'firebase-admin/fire
 import { HttpsError } from 'firebase-functions/https';
 import type { StaffAuth } from './staff_access';
 import { numOf, round2, str } from './money';
-import { areaKeyFromFields, isCanonicalAreaKey, spellSlug } from './psgc_areas';
+import { areaKeyFromFields, isCanonicalAreaKey, legacyAreaKeyForCity, provinceCodeForCity, spellSlug } from './psgc_areas';
 
 /**
  * City Partner License (TRAD-15).
@@ -29,14 +29,23 @@ const DONE_JOB = new Set(['completed', 'successful']);
 const DEAD_BOOKING = new Set(['cancelled', 'rejected', 'refunded']);
 
 type Doc = Record<string, any>;
-type Area = { city: string; municipality: string; province: string; region: string; areaKey: string };
+type Area = {
+  city: string;
+  municipality: string;
+  province: string;
+  region: string;
+  areaKey: string;
+  cityCode: string;
+  provinceCode: string;
+  legacyAreaKey: string;
+};
 type Token = Record<string, unknown> | undefined;
 
 export function slugArea(value: unknown): string {
   return spellSlug(value);
 }
 
-/** Province plus city or municipality, for example `samar-calbayog-city`. */
+/** City or municipality PSGC code, for example Calbayog City is `0806003000`. */
 export function areaFromInput(input: unknown): Area {
   const row = (input && typeof input === 'object' ? input : {}) as Doc;
   const municipality = str(row.municipality, 80);
@@ -46,7 +55,21 @@ export function areaFromInput(input: unknown): Area {
   if (!areaKey || !AREA_RE.test(areaKey)) {
     throw new HttpsError('invalid-argument', 'Each area needs a city or municipality in one province. A name used in several provinces needs its province.');
   }
-  return { city: city || municipality, municipality, province, region: str(row.region, 80), areaKey };
+  return {
+    city: city || municipality,
+    municipality,
+    province,
+    region: str(row.region, 80),
+    areaKey,
+    cityCode: areaKey,
+    provinceCode: provinceCodeForCity(areaKey),
+    legacyAreaKey: legacyAreaKeyForCity(areaKey),
+  };
+}
+
+/** City code plus the older province-place slug, so both listing styles stay inside the license. */
+export function licenseKeys(areas: Area[]): string[] {
+  return [...new Set(areas.flatMap((area) => [area.areaKey, area.legacyAreaKey].filter((key) => key)))];
 }
 
 export function areaKeyFromRecord(data: Doc | undefined): string {
@@ -59,7 +82,7 @@ export function citySlugFromAddress(value: unknown): string {
 }
 
 /**
- * `province-place` key. A stored city-only key is restated when the place is unique in PSGC.
+ * City or municipality PSGC code. A stored province-place slug converts when it matches one place.
  * An ambiguous name such as San Jose with no province stays empty. Coordinates alone stay empty.
  */
 export function areaKeyFromLocation(data: Doc | undefined): string {
@@ -163,7 +186,7 @@ function audit(tx: Transaction, db: Firestore, action: string, partnerId: string
 }
 
 async function lockAreas(tx: Transaction, db: Firestore, partnerId: string, areas: Area[], previous: string[]) {
-  const next = areas.map((a) => a.areaKey);
+  const next = licenseKeys(areas);
   const keys = [...new Set([...previous, ...next])];
   const snaps = await Promise.all(keys.map((key) => tx.get(db.doc(`area_assignments/${key}`))));
   for (const snap of snaps) {
@@ -175,9 +198,9 @@ async function lockAreas(tx: Transaction, db: Firestore, partnerId: string, area
   }
   for (let i = 0; i < keys.length; i++) {
     const key = keys[i];
-    const area = areas.find((a) => a.areaKey === key);
+    const area = areas.find((a) => a.areaKey === key || a.legacyAreaKey === key);
     if (area) {
-      tx.set(snaps[i].ref, { ...area, partnerId, active: true });
+      tx.set(snaps[i].ref, { ...area, partnerId, areaKey: key, active: true });
     } else if (snaps[i].exists && snaps[i].get('partnerId') === partnerId) {
       tx.set(snaps[i].ref, { active: false, partnerId, areaKey: key }, { merge: true });
     }
@@ -369,9 +392,19 @@ async function restampPartners(db: Firestore, body: Doc, stamped: Doc[], unmappe
         unmapped.push({ collection: 'partners', id: doc.id, reason: 'ambiguous' });
         return row;
       }
-      return key === row.areaKey ? row : { ...row, areaKey: key };
+      return {
+        ...row,
+        areaKey: key,
+        cityCode: key,
+        provinceCode: provinceCodeForCity(key),
+        legacyAreaKey: legacyAreaKeyForCity(key),
+      };
     });
-    const nextKeys = nextAreas.map((area) => String(area.areaKey ?? '')).filter((key) => key);
+    const nextKeys = [...new Set(nextAreas.flatMap((area) => {
+      const code = String(area.areaKey ?? '');
+      const legacy = legacyAreaKeyForCity(code);
+      return [code, legacy].filter((key) => key);
+    }))];
     if (nextKeys.join('|') === previous.join('|')) continue;
     const written = await db.runTransaction(async (tx) => {
       const keys = [...new Set([...previous, ...nextKeys])];
@@ -429,8 +462,11 @@ async function backfillListingAreas(db: Firestore, body: Doc) {
         unmapped.push({ collection: name, id: doc.id, reason: unmappedReason(source) });
         continue;
       }
-      if (areaKey === current) continue;
-      await doc.ref.set({ areaKey, updatedAt: Date.now() }, { merge: true });
+      const patch: Doc = { areaKey, cityCode: areaKey, updatedAt: Date.now() };
+      const provinceCode = provinceCodeForCity(areaKey);
+      if (provinceCode) patch.provinceCode = provinceCode;
+      if (areaKey === current && str(data.cityCode, 12) === areaKey && (!provinceCode || str(data.provinceCode, 12) === provinceCode)) continue;
+      await doc.ref.set(patch, { merge: true });
       stamped.push({ collection: name, id: doc.id, areaKey });
     }
   }
@@ -511,7 +547,7 @@ export async function partnerAdmin(input: {
       const previous = existing.exists && Array.isArray(existing.get('areaKeys')) ? existing.get('areaKeys') as string[] : [];
       await lockAreas(tx, db, partnerId, areas, previous);
       const profile = {
-        uid: partnerId, email, areas, areaKeys: areas.map((a) => a.areaKey),
+        uid: partnerId, email, areas, areaKeys: licenseKeys(areas),
         licenseStart, termMonths, renewalDate, licenseFeePaid, status: 'active',
         ...shares, targets, createdAt: existing.exists ? existing.get('createdAt') ?? now : now, updatedAt: now,
       };
@@ -526,7 +562,7 @@ export async function partnerAdmin(input: {
         email,
         partnerId,
         areas,
-        areaKeys: areas.map((area) => area.areaKey),
+        areaKeys: licenseKeys(areas),
         status: 'active',
         now,
         password,
@@ -568,7 +604,7 @@ export async function partnerAdmin(input: {
         if (snap.get('status') === 'active') await lockAreas(tx, db, partnerId, areas, previous);
         else await lockAreas(tx, db, partnerId, [], previous);
         patch.areas = areas;
-        patch.areaKeys = areas.map((a) => a.areaKey);
+        patch.areaKeys = licenseKeys(areas);
       }
       if (body.partnerShareBps != null) Object.assign(patch, sharesOf(body.partnerShareBps));
       if (body.targets != null) patch.targets = targetsOf(body.targets);
@@ -644,10 +680,36 @@ async function requirePartner(db: Firestore, uid: string | undefined, token: Tok
   return { uid, partnerId, super: false as const, profile, ...mfa };
 }
 
+function directoryKeys(areaKey: string): string[] {
+  const code = canonicalAreaKey(areaKey);
+  const legacy = legacyAreaKeyForCity(code);
+  return [...new Set([code, legacy].filter((key) => key))];
+}
+
+function expandedAreaKeys(keys: string[]): string[] {
+  return [...new Set(keys.flatMap((key) => directoryKeys(key)))];
+}
+
+async function docsInAreas(db: Firestore, collection: string, keys: string[], limit = 200) {
+  if (!keys.length) return [];
+  const groups = await Promise.all(keys.map((key) => db.collection(collection).where('areaKey', '==', key).limit(limit).get()));
+  const seen = new Set<string>();
+  const docs = [];
+  for (const group of groups) {
+    for (const doc of group.docs) {
+      if (seen.has(doc.ref.path)) continue;
+      seen.add(doc.ref.path);
+      docs.push(doc);
+    }
+  }
+  return docs;
+}
+
 function covers(profile: Doc | null, areaKey: string, superAdmin: boolean) {
   if (superAdmin) return true;
   const keys = Array.isArray(profile?.areaKeys) ? profile?.areaKeys as string[] : [];
-  return !!areaKey && keys.includes(areaKey);
+  const want = canonicalAreaKey(areaKey);
+  return keys.some((key) => key === areaKey || (!!want && canonicalAreaKey(key) === want));
 }
 
 const partnerMoneyActions = new Set(['dashboard', 'statement', 'statementCsv', 'overview']);
@@ -710,7 +772,7 @@ export async function partnerDesk(input: {
 
 function maskListing(data: Doc, id: string, kind: string, areaKey: string) {
   return {
-    id, kind, areaKey, status: str(data.status, 40),
+    id, kind, areaKey, barangayCode: str(data.barangayCode, 12), status: str(data.status, 40),
     title: str(data.title || `${data.brand ?? ''} ${data.model ?? ''}`.trim(), 120),
     hostId: str(data.hostId || data.creatorId, 128),
     partnerReview: data.partnerReview ?? null,
@@ -718,7 +780,10 @@ function maskListing(data: Doc, id: string, kind: string, areaKey: string) {
 }
 
 function maskBooking(data: Doc, id: string, kind: string, areaKey: string) {
-  return { id, kind, areaKey, status: str(data.status, 40), partnerReview: data.partnerReview ?? null };
+  return {
+    id, kind, areaKey, barangayCode: str(data.barangayCode, 12),
+    status: str(data.status, 40), partnerReview: data.partnerReview ?? null,
+  };
 }
 
 async function maskedPeople(db: Firestore, ids: string[]) {
@@ -817,19 +882,20 @@ async function partnerAccounts(db: Firestore, portalAuth?: PortalAuth) {
 
 async function partnerDirectory(db: Firestore, profile: Doc, superAdmin: boolean, areaKey: string, kind: string) {
   const key = canonicalAreaKey(areaKey);
+  const keys = directoryKeys(areaKey);
   if (!covers(profile, key, superAdmin)) throw new HttpsError('permission-denied', 'That area is outside this license.', { code: 'OUTSIDE_AREA' });
   if (kind === 'users') {
-    const snap = await db.collection('users').where('areaKey', '==', key).limit(200).get();
-    return { areaKey: key, kind, records: snap.docs.map((d) => maskPerson(d.data(), d.id)) };
+    const docs = await docsInAreas(db, 'users', keys);
+    return { areaKey: key, kind, records: docs.map((d) => maskPerson(d.data(), d.id)) };
   }
   if (kind === 'hosts') {
     const [rentals, properties, local] = await Promise.all([
-      db.collection('rentals').where('areaKey', '==', key).limit(200).get(),
-      db.collection('properties').where('areaKey', '==', key).limit(200).get(),
-      db.collection('users').where('areaKey', '==', key).limit(200).get(),
+      docsInAreas(db, 'rentals', keys),
+      docsInAreas(db, 'properties', keys),
+      docsInAreas(db, 'users', keys),
     ]);
-    const ids = [...rentals.docs, ...properties.docs].map((doc) => str(doc.get('hostId'), 128));
-    for (const doc of local.docs) {
+    const ids = [...rentals, ...properties].map((doc) => str(doc.get('hostId'), 128));
+    for (const doc of local) {
       const type = String(doc.get('accountType') ?? '').toLowerCase();
       if (type === 'host' || type === 'hybrid') ids.push(doc.id);
     }
@@ -837,41 +903,41 @@ async function partnerDirectory(db: Firestore, profile: Doc, superAdmin: boolean
   }
   if (kind === 'renters') {
     const [vehicle, property] = await Promise.all([
-      db.collection('rental_requests').where('areaKey', '==', key).limit(200).get(),
-      db.collection('property_requests').where('areaKey', '==', key).limit(200).get(),
+      docsInAreas(db, 'rental_requests', keys),
+      docsInAreas(db, 'property_requests', keys),
     ]);
-    const ids = [...vehicle.docs, ...property.docs].flatMap((doc) => [
+    const ids = [...vehicle, ...property].flatMap((doc) => [
       str(doc.get('renteeId'), 128), str(doc.get('renterId'), 128), str(doc.get('userId'), 128),
     ]);
     return { areaKey: key, kind, records: await maskedPeople(db, ids) };
   }
   if (kind === 'providers') {
-    const jobs = await db.collection('jobs').where('areaKey', '==', key).limit(200).get();
-    const ids = jobs.docs
+    const jobs = await docsInAreas(db, 'jobs', keys);
+    const ids = jobs
       .filter((doc) => String(doc.get('categoryGroup') ?? '').toLowerCase() === 'services')
       .flatMap((doc) => [str(doc.get('creatorId'), 128), str(doc.get('acceptedApplicantId'), 128)]);
     return { areaKey: key, kind, records: await maskedPeople(db, ids) };
   }
   if (kind === 'bookings') {
     const [vehicle, property] = await Promise.all([
-      db.collection('rental_requests').where('areaKey', '==', key).limit(200).get(),
-      db.collection('property_requests').where('areaKey', '==', key).limit(200).get(),
+      docsInAreas(db, 'rental_requests', keys),
+      docsInAreas(db, 'property_requests', keys),
     ]);
     return {
       areaKey: key, kind,
       records: [
-        ...vehicle.docs.map((doc) => maskBooking(doc.data(), doc.id, 'rental', key)),
-        ...property.docs.map((doc) => maskBooking(doc.data(), doc.id, 'property', key)),
+        ...vehicle.map((doc) => maskBooking(doc.data(), doc.id, 'rental', key)),
+        ...property.map((doc) => maskBooking(doc.data(), doc.id, 'property', key)),
       ],
     };
   }
   if (kind === 'tickets') {
     const groups = await Promise.all(
-      ['supportTickets', 'support_tickets', 'tickets'].map((name) => db.collection(name).where('areaKey', '==', key).limit(200).get()),
+      ['supportTickets', 'support_tickets', 'tickets'].map((name) => docsInAreas(db, name, keys)),
     );
     return {
       areaKey: key, kind,
-      records: groups.flatMap((snap) => snap.docs.map((doc) => ({
+      records: groups.flatMap((docs) => docs.map((doc) => ({
         id: doc.id,
         kind: 'ticket',
         areaKey: key,
@@ -886,8 +952,8 @@ async function partnerDirectory(db: Firestore, profile: Doc, superAdmin: boolean
   if (!listingKind) {
     throw new HttpsError('invalid-argument', 'kind must be hosts, renters, rentals, properties, providers, gigs, bookings, or tickets.');
   }
-  const snap = await db.collection(listingKind).where('areaKey', '==', key).limit(200).get();
-  const docs = snap.docs.filter((doc) => {
+  const listed = await docsInAreas(db, listingKind, keys);
+  const docs = listed.filter((doc) => {
     if (kind !== 'gigs' && kind !== 'services') return true;
     const services = String(doc.get('categoryGroup') ?? '').toLowerCase() === 'services';
     return kind === 'services' ? services : !services;
@@ -939,7 +1005,7 @@ async function countWhere(db: Firestore, collection: string, areaKey: string, ac
 }
 
 export async function partnerDashboard(db: Firestore, partnerId: string, profile: Doc, now: number) {
-  const keys = (Array.isArray(profile.areaKeys) ? profile.areaKeys : []) as string[];
+  const keys = expandedAreaKeys(((Array.isArray(profile.areaKeys) ? profile.areaKeys : []) as string[]).map((key) => String(key)));
   let activeListings = 0;
   let bookings = 0;
   let completedJobs = 0;
@@ -1181,7 +1247,15 @@ async function applyRevenue(db: Firestore, row: MoneyRow, now: number): Promise<
   let settled = 0;
   let reversed = 0;
   await db.runTransaction(async (tx) => {
-    const [index, reversal, lock] = await Promise.all([tx.get(indexRef), tx.get(reversalRef), tx.get(db.doc(`area_assignments/${row.areaKey}`))]);
+    const code = canonicalAreaKey(row.areaKey) || row.areaKey;
+    const legacy = legacyAreaKeyForCity(code);
+    const lockKeys = [...new Set([row.areaKey, code, legacy].filter((key) => key))];
+    const [index, reversal, ...locks] = await Promise.all([
+      tx.get(indexRef),
+      tx.get(reversalRef),
+      ...lockKeys.map((key) => tx.get(db.doc(`area_assignments/${key}`))),
+    ]);
+    const lock = locks.find((snap) => snap.exists && snap.get('active') === true) ?? locks[0];
     let partnerId = '';
     let bps = 0;
     if (lock.exists && lock.get('active') === true) {

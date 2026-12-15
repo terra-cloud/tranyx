@@ -47,7 +47,7 @@ Owner and Renter explicitly acknowledge and agree that:
 - Package Option: ${rental.rentalDurationType?.toUpperCase() ?? '[Duration Type]'}
 - Duration/Multiplier: ${rental.rentalMultiplier ?? '[Multiplier]'}
 - Price per Unit: ${rental.priceDaily} TYXBIT (Daily Base Reference)
-- Estimated Escrow Total: ${rental.totalCost ?? '[Total Cost]'} TYXBIT
+${rental.carWashFee > 0 ? '- Car Wash Fee: ${rental.carWashFee} TYXBIT (fixed charge on every booking)\n' : ''}${rental.deliveryFee > 0 ? '- Delivery Fee: ${rental.deliveryFee} TYXBIT (charged only when the renter chooses delivery)\n' : ''}- Estimated Escrow Total: ${rental.totalCost ?? '[Total Cost]'} TYXBIT
 - Hourly Extension Rate: ${rental.extensionRatePerHour} TYXBIT/Hour
 - Late Return Penalty Rate: ${rental.latePenaltyRatePerHour} TYXBIT/Hour (Charged if returning past the agreed date/time)
 

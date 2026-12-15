@@ -193,7 +193,8 @@ service cloud.firestore {
       return isClaimAdmin() && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
         'amount', 'status', 'employerFees', 'totalEscrowed', 'refundAmount', 'price', 'payout',
         'releasedAmount', 'releasedTo', 'refundedTo', 'employerId', 'creatorId', 'workerId',
-        'nyxianId', 'hostId', 'renteeId', 'renterId', 'totalPaid', 'holdbackAmount'
+        'nyxianId', 'hostId', 'renteeId', 'renterId', 'totalPaid', 'holdbackAmount',
+        'carWashFee', 'deliveryFee'
       ]);
     }
 
@@ -688,6 +689,16 @@ service cloud.firestore {
         (priceMonthly == 0.0 || (priceMonthly >= priceDaily * 12.0 && (priceWeekly == 0.0 || priceMonthly > priceWeekly)));
     }
 
+    // Optional fixed car-wash and delivery fees. Blank is allowed; a present value must be 0..1,000,000.
+    function optionalAddonFeeOk(data, key) {
+      return !(key in data) || data[key] == null ||
+        (data[key] is number && data[key] >= 0 && data[key] <= 1000000);
+    }
+
+    function vehicleAddonFeesOk(data) {
+      return optionalAddonFeeOk(data, 'carWashFee') && optionalAddonFeeOk(data, 'deliveryFee');
+    }
+
     // Helper to check if current user is the renter, rentee, or host of an escrow
     function isRentalEscrowParty(data) {
       return ('renterId' in data && data.renterId == request.auth.uid) || 
@@ -700,7 +711,8 @@ service cloud.firestore {
       // Public for everyone except a partner token, which only reads its own areaKey.
       allow read: if !isPartnerToken() || (resource != null && partnerCoversArea(resource.data.get('areaKey', '')));
       allow create: if isActiveUser() && request.resource.data.hostId == request.auth.uid &&
-        isValidVehiclePricing(request.resource.data) && !hasExactListingLocation(request.resource.data);
+        isValidVehiclePricing(request.resource.data) && vehicleAddonFeesOk(request.resource.data) &&
+        !hasExactListingLocation(request.resource.data);
       
       allow update: if !listingUpdateTouchesExactLocation() && (
         // 1. Host (Vehicle Owner): Can update vehicle/price details & accept bookings when not actively rented
@@ -711,10 +723,11 @@ service cloud.firestore {
            request.resource.data.status == resource.data.status) &&
           (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['priceDaily', 'price12h', 'priceWeekly', 'priceMonthly']) ||
            isValidVehiclePricing(request.resource.data)) &&
+          vehicleAddonFeesOk(request.resource.data) &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
             // Identity & metadata
             'id', 'hostName', 'hostPhotoUrl', 'acceptingBookings', 'status',
-            'isListingFeeWaived', 'listingFeePaid', 'areaKey', 'createdAt', 'updatedAt',
+            'isListingFeeWaived', 'listingFeePaid', 'areaKey', 'provinceCode', 'cityCode', 'barangayCode', 'createdAt', 'updatedAt',
             // Vehicle specs
             'brand', 'model', 'vehicleModel', 'year', 'type', 'vehicleType',
             'plateNumber', 'transmission', 'fuelType', 'seatingCapacity',
@@ -738,7 +751,7 @@ service cloud.firestore {
             // Trip & rentee fields
             'renteeId', 'renteeName', 'renteePhotoUrl', 
             'renteePhone', 'renteeRating', 'startEpoch', 'endEpoch', 'expectedReturnEpoch', 
-            'deliveryType', 'deliveryAddress', 'deliveryFee', 'currentLocationLat', 
+            'deliveryType', 'deliveryAddress', 'deliveryFee', 'carWashFee', 'currentLocationLat', 
             'currentLocationLng', 'fuelLevel', 'odoMeter', 'pickupPhotos', 
             'dropoffPhotos', 'hostRated', 'renteeRated',
             // Booking acceptance & contract metadata
@@ -838,7 +851,8 @@ service cloud.firestore {
       return (isHost || isRentee)
         && !changed.hasAny(['renteeId', 'renterId', 'hostId', 'bookingFee', 'discountAmount', 'promoCode',
                             'securityDepositAmount', 'baseRentAmount', 'hostCommissionRate', 'customerPlatformFeeAmount',
-                            'customerPlatformFeeRate', 'totalCustomerPaid', 'escrowStatus', 'refundAmount', 'createdAt'])
+                            'customerPlatformFeeRate', 'totalCustomerPaid', 'escrowStatus', 'refundAmount', 'createdAt',
+                            'carWashFee', 'deliveryFee'])
         && (!changed.hasAny(['status']) || (
           (after.status == 'Approved' && isHost && before.status == 'Pending') ||
           (after.status == 'Booked' && isRentee && before.status in ['Approved', 'Awaiting Signature']) ||
@@ -936,7 +950,7 @@ service cloud.firestore {
           'creatorName', 'creatorType', 'createdAt', 'updatedAt',
           'acknowledgmentDeadline', 'acknowledgmentSlaMinutes', 'acknowledgmentCategory',
           'acknowledgmentStatus', 'acknowledgedAt', 'hiredAt', 'acknowledgmentReminderSent',
-          'areaKey', 'listingFeePaid'
+          'areaKey', 'provinceCode', 'cityCode', 'barangayCode', 'listingFeePaid',
         ])) ||
         // 1b. Creator (Employer): Resetting, re-opening or cancelling an unacknowledged or expired job
         (isCreator &&
@@ -1183,7 +1197,7 @@ service cloud.firestore {
             // Identity & metadata
             'id', 'hostName', 'hostPhotoUrl', 'title', 'type', 'category',
             'propertyType', 'description', 'status', 'acceptingBookings',
-            'isListingFeeWaived', 'listingFeePaid', 'areaKey', 'createdAt', 'updatedAt',
+            'isListingFeeWaived', 'listingFeePaid', 'areaKey', 'provinceCode', 'cityCode', 'barangayCode', 'createdAt', 'updatedAt',
             // Pricing & deposit
             'pricePerMonth', 'priceMonthly', 'priceWeekly', 'priceDaily',
             'nightlyPrice', 'weeklyDiscount', 'monthlyDiscount', 'cleaningFee',

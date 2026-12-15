@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared/shared.dart';
 import 'package:tranyx_mobile/core/theme/app_colors.dart';
 import 'package:tranyx_mobile/core/providers/theme_provider.dart';
 import 'package:intl/intl.dart';
@@ -76,6 +77,8 @@ class _RentalDetailsSheetState extends ConsumerState<RentalDetailsSheet> {
         0.0;
     final dailyRate = (data['priceDaily'] as num?)?.toDouble();
     final monthlyRate = (data['priceMonthly'] as num?)?.toDouble();
+    final carWashFee = isProp ? 0.0 : VehiclePricingRules.readAddonFee(data['carWashFee']);
+    final deliveryFee = isProp ? 0.0 : VehiclePricingRules.readAddonFee(data['deliveryFee']);
 
     // Schedule
     final startMs = (data['startDate'] as num?)?.toInt();
@@ -777,6 +780,26 @@ class _RentalDetailsSheetState extends ConsumerState<RentalDetailsSheet> {
               _finItem('Total Amount', '₱${totalAmount.toStringAsFixed(0)}', isDarkMode, isBold: true),
             ],
           ),
+          if (carWashFee > 0 || deliveryFee > 0) ...[
+            const SizedBox(height: 10),
+            if (carWashFee > 0)
+              _feeLine('Car Wash Fee', carWashFee, isDarkMode),
+            if (deliveryFee > 0)
+              _feeLine('Delivery Fee', deliveryFee, isDarkMode),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _feeLine(String label, double amount, bool isDarkMode) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(label, style: TextStyle(fontSize: 12, color: isDarkMode ? Colors.white70 : Colors.black87)),
+          Text('₱${amount.toStringAsFixed(0)}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
         ],
       ),
     );

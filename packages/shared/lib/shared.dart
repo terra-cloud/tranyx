@@ -30,6 +30,8 @@ export 'src/job_sla_helper.dart';
 export 'src/vehicle_pricing_validator.dart';
 export 'src/property_pricing_validator.dart';
 export 'src/listing_description.dart';
+export 'src/psgc_catalog.dart';
+export 'src/psgc_city_codes.dart';
 export 'src/onchain_credit.dart';
 export 'src/cloud_function_exception.dart';
 export 'src/onchain_credit_callable.dart';

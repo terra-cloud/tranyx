@@ -7,7 +7,7 @@ import { subscribeWithBalance } from '../src/subscribe';
 import { bookingAction, bookingPartyStatus, bookingRequest, listingFee, rentalExtension } from '../src/booking';
 import { submitRentalRating } from '../src/ratings';
 import { jobAction } from '../src/jobs';
-import { optimizedBase, promoDiscount, propertyFinancials } from '../src/pricing';
+import { fixedListingFee, optimizedBase, promoDiscount, propertyFinancials, vehicleAddonFees, wantsVehicleDelivery } from '../src/pricing';
 
 process.env.FIRESTORE_EMULATOR_HOST ??= '127.0.0.1:8189';
 initializeApp({ projectId: 'demo-tranyx' });
@@ -56,6 +56,25 @@ describe('pricing ports', () => {
     expect(f.customerPlatformFee).toBe(420);
     expect(f.hostCommission).toBe(980);
   });
+  it('car wash applies to every booking and delivery only when delivery is chosen', () => {
+    expect(fixedListingFee(undefined)).toBe(0);
+    expect(fixedListingFee(0)).toBe(0);
+    expect(fixedListingFee('')).toBe(0);
+    expect(fixedListingFee(300)).toBe(300);
+    expect(fixedListingFee(-1)).toBeNull();
+    expect(fixedListingFee(1_000_001)).toBeNull();
+    expect(wantsVehicleDelivery({ request: { rentalType: 'deliver' } })).toBe(true);
+    expect(wantsVehicleDelivery({ request: { rentalType: 'delivery' } })).toBe(true);
+    expect(wantsVehicleDelivery({ request: { rentalType: 'pickup' } })).toBe(false);
+    const listing = { carWashFee: 300, deliveryFee: 200 };
+    expect(vehicleAddonFees(listing, false)).toEqual({ carWashFee: 300, deliveryFee: 0, total: 300 });
+    expect(vehicleAddonFees(listing, true)).toEqual({ carWashFee: 300, deliveryFee: 200, total: 500 });
+    expect(vehicleAddonFees({ carWashFee: 0, deliveryFee: 0 }, true)).toEqual({ carWashFee: 0, deliveryFee: 0, total: 0 });
+    expect(vehicleAddonFees({ carWashFee: -5 }, false)).toBeNull();
+    // A bad delivery amount does not block a pickup booking, because that fee is not charged.
+    expect(vehicleAddonFees({ carWashFee: 300, deliveryFee: -5 }, false)).toEqual({ carWashFee: 300, deliveryFee: 0, total: 300 });
+    expect(vehicleAddonFees({ deliveryFee: -5 }, true)).toBeNull();
+  });
   it('promo can only discount the fee and respects limits', () => {
     const o = { base: 1000, fee: 30, uid: 'u', now: 1, module: 'vehicle_rentals' };
     expect(promoDiscount({ isActive: true, discountType: 'flat', discountValue: 500 }, o)).toBe(30);
@@ -99,6 +118,41 @@ describe('vehicle booking', () => {
     expect(esc).toMatchObject({ status: 'Held', amount: 3000, totalPaid: 3090, renteeId: 'renter', hostId: 'host' });
     const req = (await db.doc(`rental_requests/${r.requestId}`).get()).data()!;
     expect(req).toMatchObject({ totalCost: 3000, bookingFee: 90, status: 'Pending', renteeId: 'renter', brand: 'Toyota', durationType: 'Daily', multiplier: 3 });
+  });
+  it('snapshots host fees, ignores client amounts, and keeps the 3% on the rental base', async () => {
+    await db.doc('rentals/v1').update({ carWashFee: 300, deliveryFee: 200 });
+    const pickup = await vehicleReq(key(), { request: { rentalType: 'pickup', totalCost: 1, carWashFee: 99999, deliveryFee: 1, renteeName: 'R' } });
+    expect(pickup.base).toBe(3000);
+    expect(pickup.carWashFee).toBe(300);
+    expect(pickup.deliveryFee).toBe(0);
+    expect(pickup.bookingFee).toBe(90);
+    expect(pickup.totalPaid).toBe(3390);
+    const pickupReq = (await db.doc(`rental_requests/${pickup.requestId}`).get()).data()!;
+    expect(pickupReq).toMatchObject({ totalCost: 3300, carWashFee: 300, deliveryFee: 0, bookingFee: 90 });
+    const pickupEscrow = (await db.doc(`rental_escrows/${pickup.requestId}`).get()).data()!;
+    expect(pickupEscrow).toMatchObject({ amount: 3000, totalPaid: 3390, carWashFee: 300, deliveryFee: 0 });
+
+    await db.doc('users/renter').update({ tyxBalance: 20000 });
+    const delivered = await vehicleReq(key(), { request: { rentalType: 'deliver', renteeName: 'R' } });
+    expect(delivered.deliveryFee).toBe(200);
+    expect(delivered.totalPaid).toBe(3590);
+    expect(delivered.bookingFee).toBe(90);
+    const mobile = await vehicleReq(key(), { request: { rentalType: 'delivery', renteeName: 'R' } });
+    expect(mobile.deliveryFee).toBe(200);
+
+    await db.doc('rentals/v1').update({ carWashFee: 900, deliveryFee: 50 });
+    const frozen = (await db.doc(`rental_requests/${pickup.requestId}`).get()).data()!;
+    expect(frozen.carWashFee).toBe(300);
+    expect(frozen.deliveryFee).toBe(0);
+    expect(frozen.totalCost).toBe(3300);
+
+    await db.doc(`rental_requests/${pickup.requestId}`).update({ status: 'Booked' });
+    const done = await bookingAction(deps(), as('host'), { kind: 'vehicle', listingId: 'v1', requestId: pickup.requestId, idempotencyKey: key(), action: 'complete' });
+    expect(done.commission).toBe(90);
+    expect(done.payout).toBe(3210);
+
+    await db.doc('rentals/v1').update({ carWashFee: -1 });
+    expect((await err(vehicleReq()))?.code).toBe('failed-precondition');
   });
   it('stamps KYC from the user record, ignoring a client unverified snapshot', async () => {
     await db.doc('users/host').set({ idVerified: true, verificationLevel: 2 }, { merge: true });

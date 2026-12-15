@@ -239,7 +239,7 @@ describe('city partner license', () => {
     const first = await attributePartnerRevenue(db, OCT);
     expect(first.settled).toBe(1);
     const entry = (await db.doc('area_revenue/vehicle_rental_b1').get()).data();
-    expect(entry).toMatchObject({ status: 'settled', platformRevenue: 60, partnerShare: 18, tranyxShare: 42, areaKey: 'samar-calbayog-city', partnerId: 'pCal' });
+    expect(entry).toMatchObject({ status: 'settled', platformRevenue: 60, partnerShare: 18, tranyxShare: 42, areaKey: '0806003000', partnerId: 'pCal' });
     expect((await db.doc('area_revenue/subscription_sub1').get()).exists).toBe(false);
     await db.doc('rental_escrows/b1').update({ status: 'Refunded' });
     const second = await attributePartnerRevenue(db, OCT + 86_400_000);
@@ -313,7 +313,7 @@ describe('city partner license', () => {
     expect(doc.get('role')).toBe('partner');
     expect(doc.get('partnerId')).toBe('pCal');
     expect(doc.get('email')).toBe('cal@example.com');
-    expect(doc.get('areaKeys')).toEqual(['samar-calbayog-city']);
+    expect(doc.get('areaKeys')).toEqual(['0806003000', 'samar-calbayog-city']);
     expect(doc.data()).not.toHaveProperty('password');
     const resent = await partnerAdmin({
       callerUid: 'root', callerToken: superToken, auth, db, now: OCT,
@@ -366,16 +366,17 @@ describe('city partner license', () => {
   });
 
   it('records a city from the address and reports coordinates-only listings', async () => {
-    expect(citySlugFromAddress('Brgy. Poblacion, Calbayog City, Samar')).toBe('samar-calbayog-city');
-    expect(citySlugFromAddress('12 Mabini St, Calbayog')).toBe('samar-calbayog-city');
-    expect(citySlugFromAddress('Sto. Tomas, Batangas')).toBe('batangas-santo-tomas-city');
-    expect(areaKeyFromLocation({ city: 'Peñablanca' })).toBe('cagayan-penablanca');
-    expect(areaKeyFromLocation({ city: 'Penablanca' })).toBe('cagayan-penablanca');
-    expect(areaKeyFromLocation({ city: 'Manila' })).toBe('metro-manila-manila-city');
-    expect(areaKeyFromLocation({ city: 'City of Calbayog' })).toBe('samar-calbayog-city');
+    expect(citySlugFromAddress('Brgy. Poblacion, Calbayog City, Samar')).toBe('0806003000');
+    expect(citySlugFromAddress('12 Mabini St, Calbayog')).toBe('0806003000');
+    expect(citySlugFromAddress('Sto. Tomas, Batangas')).toBe('0401028000');
+    expect(areaKeyFromLocation({ city: 'Peñablanca' })).toBe('0201519000');
+    expect(areaKeyFromLocation({ city: 'Penablanca' })).toBe('0201519000');
+    expect(areaKeyFromLocation({ city: 'Manila' })).toBe('1380600000');
+    expect(areaKeyFromLocation({ city: 'City of Calbayog' })).toBe('0806003000');
     expect(areaKeyFromLocation({ city: 'San Jose' })).toBe('');
-    expect(areaKeyFromLocation({ city: 'San Jose', province: 'Batangas' })).toBe('batangas-san-jose');
-    expect(areaKeyFromLocation({ areaKey: 'calbayog' })).toBe('samar-calbayog-city');
+    expect(areaKeyFromLocation({ city: 'San Jose', province: 'Batangas' })).toBe('0401022000');
+    expect(areaKeyFromLocation({ areaKey: 'calbayog' })).toBe('0806003000');
+    expect(areaKeyFromLocation({ areaKey: 'samar-calbayog-city' })).toBe('0806003000');
     expect(areaKeyFromLocation({ pickupLat: 12.06, pickupLng: 124.6 })).toBe('');
     await db.doc('rentals/legacy').set({ pickupAddress: '12 Mabini St, Calbayog', hostId: 'h', status: 'Available' });
     await db.doc('jobs/coords').set({ title: 'Pin only', status: 'Open' });
@@ -384,7 +385,9 @@ describe('city partner license', () => {
       callerUid: 'root', callerToken: superToken, auth, db, now: OCT,
       data: { action: 'backfillAreas' },
     });
-    expect((await db.doc('rentals/legacy').get()).get('areaKey')).toBe('samar-calbayog-city');
+    expect((await db.doc('rentals/legacy').get()).get('areaKey')).toBe('0806003000');
+    expect((await db.doc('rentals/legacy').get()).get('cityCode')).toBe('0806003000');
+    expect((await db.doc('rentals/legacy').get()).get('barangayCode')).toBeUndefined();
     expect(report.unmapped).toEqual(expect.arrayContaining([
       expect.objectContaining({ collection: 'jobs', id: 'coords', reason: 'coordinates-only' }),
     ]));

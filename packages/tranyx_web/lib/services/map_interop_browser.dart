@@ -1,4 +1,5 @@
 // Browser-only MapLibre interop.
+import 'map_bounds.dart';
 // Conditionally exported from map_interop.dart — never compiled on server.
 import 'dart:async';
 import 'dart:convert';
@@ -507,9 +508,54 @@ Future<String> reverseGeocode(double lat, double lng) async {
   }
 }
 
-Future<List<Map<String, dynamic>>> searchAddress(String query) async {
+Future<MapAreaBounds?> boundsForPlace(String query) async {
   try {
-    final url = 'https://nominatim.openstreetmap.org/search?format=json&q=${Uri.encodeComponent(query)}&limit=7&addressdetails=1';
+    final url =
+        'https://nominatim.openstreetmap.org/search?format=json&q=${Uri.encodeComponent(query)}&limit=1&countrycodes=ph&addressdetails=0';
+    final resp = await window.fetch(url.toJS).toDart;
+    final decoded = jsonDecode((await resp.text().toDart).toDart);
+    if (decoded is! List || decoded.isEmpty || decoded.first is! Map) return null;
+    final box = (decoded.first as Map)['boundingbox'];
+    if (box is! List || box.length < 4) return null;
+    final south = double.tryParse('${box[0]}');
+    final north = double.tryParse('${box[1]}');
+    final west = double.tryParse('${box[2]}');
+    final east = double.tryParse('${box[3]}');
+    if (south == null || north == null || west == null || east == null) return null;
+    if (south > north || west > east) return null;
+    return MapAreaBounds(south: south, north: north, west: west, east: east);
+  } catch (_) {
+    return null;
+  }
+}
+
+void limitMapToBounds(String elementId, MapAreaBounds box) {
+  final m = _map(elementId);
+  if (m == null) return;
+  final bounds = window.callMethod<JSObject>('_createLngLatBounds'.toJS);
+  bounds.callMethod<JSAny?>('extend'.toJS, [box.west.toJS, box.south.toJS].toJS);
+  bounds.callMethod<JSAny?>('extend'.toJS, [box.east.toJS, box.north.toJS].toJS);
+  m.callMethod<JSAny?>('setMaxBounds'.toJS, bounds);
+  final fitOpts = JSObject();
+  fitOpts.setProperty('padding'.toJS, 32.toJS);
+  m.callMethod<JSAny?>('fitBounds'.toJS, bounds, fitOpts);
+}
+
+void clearMapBounds(String elementId) {
+  final m = _map(elementId);
+  if (m == null) return;
+  try {
+    m.callMethod<JSAny?>('setMaxBounds'.toJS, null);
+  } catch (_) {}
+}
+
+Future<List<Map<String, dynamic>>> searchAddress(String query, {MapAreaBounds? within}) async {
+  try {
+    final box = within == null
+        ? ''
+        : '&viewbox=${within.west},${within.north},${within.east},${within.south}&bounded=1';
+    final url =
+        'https://nominatim.openstreetmap.org/search?format=json&q=${Uri.encodeComponent(query)}&limit=7&addressdetails=1&countrycodes=ph$box';
     final resp = await window.fetch(url.toJS).toDart;
     final jsonText = await resp.text().toDart;
     final text = jsonText.toDart;
@@ -532,6 +578,12 @@ Future<List<Map<String, dynamic>>> searchAddress(String query) async {
           }
         }
         return m;
+      }).where((item) {
+        if (within == null) return true;
+        final lat = double.tryParse('${item['lat']}');
+        final lng = double.tryParse('${item['lon']}');
+        if (lat == null || lng == null) return false;
+        return within.contains(lat, lng);
       }).toList();
     }
     return [];

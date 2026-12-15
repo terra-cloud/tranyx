@@ -7,6 +7,7 @@ import 'package:web/web.dart' as web;
 import '../tranyx_app.dart';
 import '../../components/ui_helpers.dart';
 import '../../components/map_picker.dart';
+import '../../components/psgc_place_fields.dart';
 import '../../services/web_interop.dart';
 import '../../services/firebase_service.dart';
 import 'contract_viewer.dart';
@@ -190,7 +191,7 @@ class _ListPropertyModalState extends State<ListPropertyModalComponent> {
       );
 
       // Create property listing
-      await component.appState.firestore.createPropertyRental(property);
+      await component.appState.firestore.createPropertyRental(property, area: component.appState.areaCodeFields());
 
       // Reload profile & transactions promptly
       await component.appState.loadUserProfile();
@@ -232,6 +233,14 @@ class _ListPropertyModalState extends State<ListPropertyModalComponent> {
       );
       if (!pricingValidation.isValid) {
         setState(() => _error = pricingValidation.errorMessage);
+        return;
+      }
+      if (component.appState.areaCityCode.isEmpty) {
+        setState(() => _error = 'Choose the province and city for this property.');
+        return;
+      }
+      if (component.appState.areaBarangayRequired && component.appState.areaBarangayCode.isEmpty) {
+        setState(() => _error = 'Choose the barangay for this property.');
         return;
       }
       if (component.appState.pickupAddress.isEmpty) {
@@ -563,6 +572,7 @@ class _ListPropertyModalState extends State<ListPropertyModalComponent> {
                 p(classes: 'text-xs ${isDark ? "text-zinc-400" : "text-zinc-500"} mb-3', [
                   Component.text('Confirm property exact location by panning the map below.'),
                 ]),
+                PsgcPlaceFields(state: component.appState),
                 MapPickerComponent(state: component.appState),
               ]),
             ],

@@ -76,6 +76,48 @@ export function vehicleBasePrice(listing: Record<string, unknown>, pkg: PackageT
   return round2(base + driver);
 }
 
+/** Host-set car wash / delivery amounts. Above this, the listing fee is rejected. */
+export const MAX_ADDON_FEE = 1_000_000;
+
+/**
+ * A fixed listing add-on. Missing, blank, and zero are not charged.
+ * Returns null when the stored value is negative, non-finite, or over the cap.
+ */
+export function fixedListingFee(v: unknown): number | null {
+  if (v == null || v === '') return 0;
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > MAX_ADDON_FEE) return null;
+  return v === 0 ? 0 : round2(v);
+}
+
+/** True when this booking chose delivery. Accepts the web value `deliver` and the mobile value `delivery`. */
+export function wantsVehicleDelivery(data: Record<string, unknown>): boolean {
+  if (data.wantsDelivery === true) return true;
+  const req = data.request && typeof data.request === 'object' ? data.request as Record<string, unknown> : {};
+  const raw = typeof data.rentalType === 'string' ? data.rentalType : req.rentalType;
+  const s = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  return s === 'deliver' || s === 'delivery';
+}
+
+export interface VehicleAddons {
+  carWashFee: number;
+  deliveryFee: number;
+  total: number;
+}
+
+/**
+ * Car wash applies to every booking when the host set it.
+ * Delivery applies only when the renter chose delivery.
+ * Neither amount is taken from the client. Returns null when a fee that would apply is invalid.
+ */
+export function vehicleAddonFees(listing: Record<string, unknown>, wantsDelivery: boolean): VehicleAddons | null {
+  const carWashFee = fixedListingFee(listing.carWashFee);
+  if (carWashFee == null) return null;
+  if (!wantsDelivery) return { carWashFee, deliveryFee: 0, total: carWashFee };
+  const deliveryFee = fixedListingFee(listing.deliveryFee);
+  if (deliveryFee == null) return null;
+  return { carWashFee, deliveryFee, total: round2(carWashFee + deliveryFee) };
+}
+
 export interface PropertyFinancials {
   baseRent: number;
   securityDeposit: number;
