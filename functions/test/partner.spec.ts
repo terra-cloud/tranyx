@@ -115,7 +115,7 @@ describe('city partner license', () => {
     expect(auth.users.get('pCal')?.customClaims).toMatchObject({ admin: false, role: 'partner', partnerId: 'pCal' });
     await expect(partnerAdmin({
       callerUid: 'root', callerToken: superToken, auth, db, now: OCT,
-      data: { action: 'create', email: 'tag@example.com', areas: [{ city: 'Calbayog', province: 'Northern Samar' }] },
+      data: { action: 'create', email: 'tag@example.com', areas: [{ city: 'Calbayog City', province: 'Samar' }] },
     })).rejects.toMatchObject({ code: 'already-exists' });
     await partnerAdmin({
       callerUid: 'root', callerToken: superToken, auth, db, now: OCT,
@@ -142,11 +142,11 @@ describe('city partner license', () => {
     });
     await db.doc('users/host1').set({
       name: 'Maria Santos', email: 'maria@example.com', phoneNumber: '+63917', walletPublicKey: 'secret',
-      areaKey: 'calbayog', city: 'Calbayog', accountType: 'host', createdAt: OCT,
+      areaKey: 'samar-calbayog-city', city: 'Calbayog', accountType: 'host', createdAt: OCT,
     });
-    await db.doc('users/host2').set({ name: 'Juan Cruz', email: 'juan@example.com', areaKey: 'tagbilaran', city: 'Tagbilaran', createdAt: OCT });
-    await db.doc('rentals/r1').set({ areaKey: 'calbayog', status: 'Available', hostId: 'host1', brand: 'Honda', model: 'Click', plateNumber: 'ABC 123' });
-    await db.doc('rentals/r2').set({ areaKey: 'tagbilaran', status: 'Available', hostId: 'host2', brand: 'Toyota', model: 'Vios', plateNumber: 'XYZ 9' });
+    await db.doc('users/host2').set({ name: 'Juan Cruz', email: 'juan@example.com', areaKey: 'bohol-tagbilaran-city', city: 'Tagbilaran', createdAt: OCT });
+    await db.doc('rentals/r1').set({ areaKey: 'samar-calbayog-city', status: 'Available', hostId: 'host1', brand: 'Honda', model: 'Click', plateNumber: 'ABC 123' });
+    await db.doc('rentals/r2').set({ areaKey: 'bohol-tagbilaran-city', status: 'Available', hostId: 'host2', brand: 'Toyota', model: 'Vios', plateNumber: 'XYZ 9' });
     const token = { admin: false, role: 'partner', partnerId: 'pCal', email_verified: true, firebase: { sign_in_second_factor: 'totp' } };
     await expect(partnerDesk({
       callerUid: 'pCal', callerToken: { admin: false, role: 'partner', partnerId: 'pCal', email_verified: false }, db, now: OCT,
@@ -195,11 +195,11 @@ describe('city partner license', () => {
     });
     expect((await db.doc('rentals/r1').get()).get('partnerReview.status')).toBe('verified');
     await db.doc('rental_requests/bCal').set({
-      areaKey: 'calbayog', status: 'Pending', renteeId: 'host1', hostId: 'host1',
+      areaKey: 'samar-calbayog-city', status: 'Pending', renteeId: 'host1', hostId: 'host1',
       phone: '+63917', email: 'maria@example.com', address: '12 Real St',
     });
-    await db.doc('rental_requests/bTag').set({ areaKey: 'tagbilaran', status: 'Pending', renteeId: 'host2' });
-    await db.doc('supportTickets/tCal').set({ areaKey: 'calbayog', status: 'Open', subject: 'Pickup', userEmail: 'maria@example.com' });
+    await db.doc('rental_requests/bTag').set({ areaKey: 'bohol-tagbilaran-city', status: 'Pending', renteeId: 'host2' });
+    await db.doc('supportTickets/tCal').set({ areaKey: 'samar-calbayog-city', status: 'Open', subject: 'Pickup', userEmail: 'maria@example.com' });
     const bookings = await partnerDesk({
       callerUid: 'pCal', callerToken: token, db, now: OCT,
       data: { action: 'directory', kind: 'bookings', areaKey: 'calbayog' },
@@ -225,13 +225,13 @@ describe('city partner license', () => {
   });
 
   it('reverses settled area revenue and ignores subscriptions while the flag is off', async () => {
-    await db.doc('area_assignments/calbayog').set({ active: true, partnerId: 'pCal', areaKey: 'calbayog', city: 'Calbayog' });
+    await db.doc('area_assignments/samar-calbayog-city').set({ active: true, partnerId: 'pCal', areaKey: 'samar-calbayog-city', city: 'Calbayog City', province: 'Samar' });
     await db.doc('partners/pCal').set({
-      uid: 'pCal', status: 'active', areaKeys: ['calbayog'], renewalDate: NOV + 86_400_000 * 400, licenseStart: OCT,
+      uid: 'pCal', status: 'active', areaKeys: ['samar-calbayog-city'], renewalDate: NOV + 86_400_000 * 400, licenseStart: OCT,
       targets: { activeListings: 30, activeProviders: 30, byMonth: 6 },
     });
     await db.doc('rental_escrows/b1').set({
-      status: 'Released', areaKey: 'calbayog', amount: 1000, bookingFee: 30, hostCommissionDeducted: 30, totalPaid: 1030,
+      status: 'Released', areaKey: 'samar-calbayog-city', amount: 1000, bookingFee: 30, hostCommissionDeducted: 30, totalPaid: 1030,
     });
     await db.doc('transactions/sub1').set({
       category: 'subscription', status: 'Successful', amount: 499, uid: 'pCal', createdAt: OCT,
@@ -239,7 +239,7 @@ describe('city partner license', () => {
     const first = await attributePartnerRevenue(db, OCT);
     expect(first.settled).toBe(1);
     const entry = (await db.doc('area_revenue/vehicle_rental_b1').get()).data();
-    expect(entry).toMatchObject({ status: 'settled', platformRevenue: 60, partnerShare: 18, tranyxShare: 42, areaKey: 'calbayog', partnerId: 'pCal' });
+    expect(entry).toMatchObject({ status: 'settled', platformRevenue: 60, partnerShare: 18, tranyxShare: 42, areaKey: 'samar-calbayog-city', partnerId: 'pCal' });
     expect((await db.doc('area_revenue/subscription_sub1').get()).exists).toBe(false);
     await db.doc('rental_escrows/b1').update({ status: 'Refunded' });
     const second = await attributePartnerRevenue(db, OCT + 86_400_000);
@@ -251,13 +251,13 @@ describe('city partner license', () => {
   });
 
   it('lets only a super admin approve then mark a monthly payout paid', async () => {
-    await db.doc('area_assignments/calbayog').set({ active: true, partnerId: 'pCal', areaKey: 'calbayog' });
+    await db.doc('area_assignments/samar-calbayog-city').set({ active: true, partnerId: 'pCal', areaKey: 'samar-calbayog-city' });
     await db.doc('partners/pCal').set({
-      uid: 'pCal', status: 'active', areaKeys: ['calbayog'],
+      uid: 'pCal', status: 'active', areaKeys: ['samar-calbayog-city'],
       renewalDate: NOV + 86_400_000 * 400, licenseStart: OCT, targets: { activeListings: 30, activeProviders: 30, byMonth: 6 },
     });
     await db.doc('rental_escrows/b1').set({
-      status: 'Released', areaKey: 'calbayog', amount: 1000, bookingFee: 30, hostCommissionDeducted: 30, totalPaid: 1030,
+      status: 'Released', areaKey: 'samar-calbayog-city', amount: 1000, bookingFee: 30, hostCommissionDeducted: 30, totalPaid: 1030,
     });
     await attributePartnerRevenue(db, OCT);
     await attributePartnerRevenue(db, NOV);
@@ -313,7 +313,7 @@ describe('city partner license', () => {
     expect(doc.get('role')).toBe('partner');
     expect(doc.get('partnerId')).toBe('pCal');
     expect(doc.get('email')).toBe('cal@example.com');
-    expect(doc.get('areaKeys')).toEqual(['calbayog']);
+    expect(doc.get('areaKeys')).toEqual(['samar-calbayog-city']);
     expect(doc.data()).not.toHaveProperty('password');
     const resent = await partnerAdmin({
       callerUid: 'root', callerToken: superToken, auth, db, now: OCT,
@@ -339,7 +339,7 @@ describe('city partner license', () => {
       data: { action: 'create', email: 'cal@example.com', areas: [{ city: 'Calbayog' }] },
     });
     await db.doc('area_revenue/own').set({
-      partnerId: 'pCal', areaKey: 'calbayog', source: 'vehicle_rental', sourceId: 'b1', status: 'settled',
+      partnerId: 'pCal', areaKey: 'samar-calbayog-city', source: 'vehicle_rental', sourceId: 'b1', status: 'settled',
       gross: 1000, platformRevenue: 100, partnerShare: 70, tranyxShare: 30, period: '2026-10',
     });
     await db.doc('area_revenue/other').set({
@@ -352,7 +352,7 @@ describe('city partner license', () => {
       data: { action: 'revenue' },
     });
     expect(view.partnerShare).toBe(70);
-    expect(view.lines).toEqual([expect.objectContaining({ areaKey: 'calbayog', partnerShare: 70 })]);
+    expect(view.lines).toEqual([expect.objectContaining({ areaKey: 'samar-calbayog-city', partnerShare: 70 })]);
     const encoded = JSON.stringify(view);
     expect(encoded).not.toContain('tranyxShare');
     expect(encoded).not.toContain('platformRevenue');
@@ -366,9 +366,16 @@ describe('city partner license', () => {
   });
 
   it('records a city from the address and reports coordinates-only listings', async () => {
-    expect(citySlugFromAddress('Brgy. Poblacion, Calbayog City, Samar')).toBe('calbayog-city');
-    expect(citySlugFromAddress('12 Mabini St, Calbayog')).toBe('calbayog');
-    expect(areaKeyFromLocation({ areaKey: 'tagbilaran', address: 'Calbayog City' })).toBe('tagbilaran');
+    expect(citySlugFromAddress('Brgy. Poblacion, Calbayog City, Samar')).toBe('samar-calbayog-city');
+    expect(citySlugFromAddress('12 Mabini St, Calbayog')).toBe('samar-calbayog-city');
+    expect(citySlugFromAddress('Sto. Tomas, Batangas')).toBe('batangas-santo-tomas-city');
+    expect(areaKeyFromLocation({ city: 'Peñablanca' })).toBe('cagayan-penablanca');
+    expect(areaKeyFromLocation({ city: 'Penablanca' })).toBe('cagayan-penablanca');
+    expect(areaKeyFromLocation({ city: 'Manila' })).toBe('metro-manila-manila-city');
+    expect(areaKeyFromLocation({ city: 'City of Calbayog' })).toBe('samar-calbayog-city');
+    expect(areaKeyFromLocation({ city: 'San Jose' })).toBe('');
+    expect(areaKeyFromLocation({ city: 'San Jose', province: 'Batangas' })).toBe('batangas-san-jose');
+    expect(areaKeyFromLocation({ areaKey: 'calbayog' })).toBe('samar-calbayog-city');
     expect(areaKeyFromLocation({ pickupLat: 12.06, pickupLng: 124.6 })).toBe('');
     await db.doc('rentals/legacy').set({ pickupAddress: '12 Mabini St, Calbayog', hostId: 'h', status: 'Available' });
     await db.doc('jobs/coords').set({ title: 'Pin only', status: 'Open' });
@@ -377,7 +384,7 @@ describe('city partner license', () => {
       callerUid: 'root', callerToken: superToken, auth, db, now: OCT,
       data: { action: 'backfillAreas' },
     });
-    expect((await db.doc('rentals/legacy').get()).get('areaKey')).toBe('calbayog');
+    expect((await db.doc('rentals/legacy').get()).get('areaKey')).toBe('samar-calbayog-city');
     expect(report.unmapped).toEqual(expect.arrayContaining([
       expect.objectContaining({ collection: 'jobs', id: 'coords', reason: 'coordinates-only' }),
     ]));
