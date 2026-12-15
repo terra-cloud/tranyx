@@ -2,6 +2,7 @@ import { FieldPath, type Firestore, type Transaction } from 'firebase-admin/fire
 import { HttpsError } from 'firebase-functions/https';
 import type { StaffAuth } from './staff_access';
 import { numOf, round2, str } from './money';
+import { areaKeyFromFields, isCanonicalAreaKey, spellSlug } from './psgc_areas';
 
 /**
  * City Partner License (TRAD-15).
@@ -32,57 +33,43 @@ type Area = { city: string; municipality: string; province: string; region: stri
 type Token = Record<string, unknown> | undefined;
 
 export function slugArea(value: unknown): string {
-  const raw = String(value ?? '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-  return raw.slice(0, 80);
+  return spellSlug(value);
 }
 
-/** City or municipality slug. Province and region are stored on the area but do not split exclusivity. */
+/** Province plus city or municipality, for example `samar-calbayog-city`. */
 export function areaFromInput(input: unknown): Area {
   const row = (input && typeof input === 'object' ? input : {}) as Doc;
   const municipality = str(row.municipality, 80);
   const city = str(row.city, 80);
-  const name = municipality || city;
-  const areaKey = slugArea(name);
+  const province = str(row.province, 80);
+  const areaKey = areaKeyFromLocation(row);
   if (!areaKey || !AREA_RE.test(areaKey)) {
-    throw new HttpsError('invalid-argument', 'Each area needs a city or municipality.');
+    throw new HttpsError('invalid-argument', 'Each area needs a city or municipality in one province. A name used in several provinces needs its province.');
   }
-  return { city: city || municipality, municipality, province: str(row.province, 80), region: str(row.region, 80), areaKey };
+  return { city: city || municipality, municipality, province, region: str(row.region, 80), areaKey };
 }
 
 export function areaKeyFromRecord(data: Doc | undefined): string {
-  if (!data) return '';
-  const explicit = slugArea(data.areaKey);
-  if (explicit) return explicit;
-  return slugArea(data.city || data.registeredCity || data.municipality);
+  return areaKeyFromLocation(data);
 }
 
-const ADDRESS_SKIP = new Set(['philippines', 'ph', 'metro manila', 'ncr']);
-
-/** City or municipality slug from a stored address. Coordinates alone do not map. */
+/** Area key read from one address string. Empty when the city is missing or ambiguous. */
 export function citySlugFromAddress(value: unknown): string {
-  const raw = String(value ?? '').trim();
-  if (!raw || raw.includes('*****')) return '';
-  const parts = raw.split(',')
-    .map((part) => part.trim())
-    .filter((part) => part && !/^brgy\.?\b/i.test(part) && !/^\d{4,}$/.test(part))
-    .filter((part) => !ADDRESS_SKIP.has(part.toLowerCase()));
-  if (!parts.length) return '';
-  const named = parts.find((part) => /\bcity\b/i.test(part));
-  const chosen = named ?? (parts.length >= 3 ? parts[parts.length - 2] : parts[parts.length - 1]);
-  const slug = slugArea(chosen);
-  return AREA_RE.test(slug) ? slug : '';
+  return areaKeyFromLocation({ address: value });
 }
 
-/** Prefer a stored area key or city field. Otherwise read the city out of the address. */
+/**
+ * `province-place` key. A stored city-only key is restated when the place is unique in PSGC.
+ * An ambiguous name such as San Jose with no province stays empty. Coordinates alone stay empty.
+ */
 export function areaKeyFromLocation(data: Doc | undefined): string {
-  const explicit = areaKeyFromRecord(data);
-  if (explicit) return explicit;
-  if (!data) return '';
-  for (const key of ['address', 'pickupAddress', 'location', 'destinationAddress']) {
-    const slug = citySlugFromAddress(data[key]);
-    if (slug) return slug;
-  }
-  return '';
+  const key = areaKeyFromFields(data as Record<string, unknown> | undefined);
+  return key && AREA_RE.test(key) ? key : '';
+}
+
+export function canonicalAreaKey(value: unknown): string {
+  const key = areaKeyFromLocation({ areaKey: value, city: value });
+  return key || (isCanonicalAreaKey(value) ? spellSlug(value) : '');
 }
 
 export function periodOf(ms: number): string {
@@ -353,13 +340,72 @@ async function resendPartnerVerification(input: {
 const COORD_KEYS = ['latitude', 'longitude', 'lat', 'lng', 'pickupLat', 'pickupLng'];
 
 /** One limited pass over jobs, rentals, and properties. Writes areaKey from the address or private/location. */
+const AREA_LISTINGS = ['jobs', 'rentals', 'properties'] as const;
+const AREA_COLLECTIONS = [...AREA_LISTINGS, 'rental_requests', 'property_requests', 'users', 'area_revenue'] as const;
+
+function unmappedReason(source: Doc): string {
+  const named = ['municipality', 'city', 'registeredCity', 'address', 'pickupAddress', 'location', 'destinationAddress', 'areaKey']
+    .some((key) => String(source[key] ?? '').trim());
+  if (!named && COORD_KEYS.some((key) => typeof source[key] === 'number')) return 'coordinates-only';
+  if (!named) return 'no-address';
+  return 'ambiguous';
+}
+
+async function restampPartners(db: Firestore, body: Doc, stamped: Doc[], unmapped: Doc[], next: Doc) {
+  const limit = 40;
+  let query = db.collection('partners').orderBy(FieldPath.documentId()).limit(limit);
+  const cursor = str(body.partnersAfter, 200);
+  if (cursor) query = query.startAfter(cursor);
+  const snap = await query.get();
+  if (snap.size === limit) next.partnersAfter = snap.docs[snap.docs.length - 1].id;
+  for (const doc of snap.docs) {
+    const data = doc.data();
+    const areas = Array.isArray(data.areas) ? data.areas as Doc[] : [];
+    const previous = Array.isArray(data.areaKeys) ? (data.areaKeys as unknown[]).map((key) => String(key)) : [];
+    const nextAreas = areas.map((area) => {
+      const row = area && typeof area === 'object' ? area : {};
+      const key = areaKeyFromLocation(row);
+      if (!key) {
+        unmapped.push({ collection: 'partners', id: doc.id, reason: 'ambiguous' });
+        return row;
+      }
+      return key === row.areaKey ? row : { ...row, areaKey: key };
+    });
+    const nextKeys = nextAreas.map((area) => String(area.areaKey ?? '')).filter((key) => key);
+    if (nextKeys.join('|') === previous.join('|')) continue;
+    const written = await db.runTransaction(async (tx) => {
+      const keys = [...new Set([...previous, ...nextKeys])];
+      const snaps = await Promise.all(keys.map((key) => tx.get(db.doc(`area_assignments/${key}`))));
+      for (let i = 0; i < keys.length; i++) {
+        const wanted = nextKeys.includes(keys[i]);
+        if (wanted && snaps[i].exists && snaps[i].get('active') === true && snaps[i].get('partnerId') !== doc.id) return false;
+      }
+      tx.set(doc.ref, { areas: nextAreas, areaKeys: nextKeys, updatedAt: Date.now() }, { merge: true });
+      for (let i = 0; i < keys.length; i++) {
+        const key = keys[i];
+        const wanted = nextKeys.includes(key);
+        if (wanted) {
+          const area = nextAreas.find((row) => row.areaKey === key) ?? {};
+          tx.set(db.doc(`area_assignments/${key}`), { ...area, partnerId: doc.id, areaKey: key, active: true }, { merge: true });
+        } else if (snaps[i].exists && snaps[i].get('partnerId') === doc.id) {
+          tx.set(snaps[i].ref, { active: false, partnerId: doc.id, areaKey: key }, { merge: true });
+        }
+      }
+      return true;
+    });
+    if (written) stamped.push({ collection: 'partners', id: doc.id, areaKey: nextKeys.join(',') });
+    else unmapped.push({ collection: 'partners', id: doc.id, reason: 'area-taken' });
+  }
+  return snap.size;
+}
+
 async function backfillListingAreas(db: Firestore, body: Doc) {
   const limit = 40;
   const stamped: Doc[] = [];
   const unmapped: Doc[] = [];
   const next: Doc = {};
   let scanned = 0;
-  for (const name of ['jobs', 'rentals', 'properties'] as const) {
+  for (const name of AREA_COLLECTIONS) {
     let query = db.collection(name).orderBy(FieldPath.documentId()).limit(limit);
     const cursor = str(body[`${name}After`], 200);
     if (cursor) query = query.startAfter(cursor);
@@ -368,25 +414,27 @@ async function backfillListingAreas(db: Firestore, body: Doc) {
     if (snap.size === limit) next[`${name}After`] = snap.docs[snap.docs.length - 1].id;
     for (const doc of snap.docs) {
       const data = doc.data();
-      if (areaKeyFromRecord(data)) continue;
-      let source = data;
+      const current = str(data.areaKey, 120);
+      let source: Doc = data;
       let areaKey = areaKeyFromLocation(source);
-      if (!areaKey) {
+      if (!isCanonicalAreaKey(areaKey) && (AREA_LISTINGS as readonly string[]).includes(name)) {
         const loc = await db.doc(`${name}/${doc.id}/private/location`).get();
         if (loc.exists) {
-          source = { ...data, ...loc.data() };
+          source = { ...data, ...(loc.data() as Doc) };
+          if (current) source.areaKey = current;
           areaKey = areaKeyFromLocation(source);
         }
       }
       if (!areaKey) {
-        const coordinatesOnly = COORD_KEYS.some((key) => typeof source[key] === 'number');
-        unmapped.push({ collection: name, id: doc.id, reason: coordinatesOnly ? 'coordinates-only' : 'no-address' });
+        unmapped.push({ collection: name, id: doc.id, reason: unmappedReason(source) });
         continue;
       }
+      if (areaKey === current) continue;
       await doc.ref.set({ areaKey, updatedAt: Date.now() }, { merge: true });
       stamped.push({ collection: name, id: doc.id, areaKey });
     }
   }
+  scanned += await restampPartners(db, body, stamped, unmapped, next);
   return {
     scanned,
     stampedCount: stamped.length,
@@ -768,7 +816,7 @@ async function partnerAccounts(db: Firestore, portalAuth?: PortalAuth) {
 }
 
 async function partnerDirectory(db: Firestore, profile: Doc, superAdmin: boolean, areaKey: string, kind: string) {
-  const key = slugArea(areaKey);
+  const key = canonicalAreaKey(areaKey);
   if (!covers(profile, key, superAdmin)) throw new HttpsError('permission-denied', 'That area is outside this license.', { code: 'OUTSIDE_AREA' });
   if (kind === 'users') {
     const snap = await db.collection('users').where('areaKey', '==', key).limit(200).get();
