@@ -138,6 +138,22 @@ function occupiedWindow(kind: Kind, startAt: number, endAt: number, bufferMs: nu
 
 type Doc = Record<string, any>;
 
+/** Drop a finished request's block. A vehicle completion keeps the block and anchors endAt to the actual return so the 1h grace still applies. */
+function settleDateBlocks(blocks: unknown, requestId: string, action: BookingActionName, kind: Kind, actualReturn: number): Doc[] | null {
+  const list = Array.isArray(blocks) ? blocks as Doc[] : [];
+  const hit = list.some((b) => b && String(b.requestId ?? '') === requestId);
+  if (!hit) return null;
+  if (action === 'complete' && kind === 'vehicle') {
+    return list.map((b) => {
+      if (!b || String(b.requestId ?? '') !== requestId) return b;
+      const end = instantOf(b.endAt);
+      if (end > 0 && actualReturn >= end) return b;
+      return { ...b, endAt: actualReturn, state: 'booked' };
+    });
+  }
+  return list.filter((b) => !b || String(b.requestId ?? '') !== requestId);
+}
+
 /** Government ID accepted. Matches the profile KYC card: users.idVerified, level 2, or an approved submission. */
 export function kycBadge(user: Doc | undefined, kyc: Doc | undefined): { verified: boolean; status: string; tier: string } {
   const idStatus = String(kyc?.idVerification?.status ?? '').toLowerCase();
@@ -524,6 +540,9 @@ export async function bookingAction(deps: MoneyDeps, auth: CallerAuth | undefine
     }
 
     const escPatch: Doc = { updatedAt: now };
+    const resolvedListing = listingId || str(q[C[kind].idField] ?? e[C[kind].idField], 128);
+    const listingRef = resolvedListing ? db.doc(`${C[kind].listing}/${resolvedListing}`) : null;
+    const listingSnap = listingRef ? await tx.get(listingRef) : null;
     if (action === 'complete') {
       w.credit(hostId, payout);
       ledger(tx, db, `bk_${kind}_${requestId}_payout`, hostId, now, {
@@ -553,6 +572,10 @@ export async function bookingAction(deps: MoneyDeps, auth: CallerAuth | undefine
       notify(tx, db, renteeId, now, refundTitle, `₱${refund.toFixed(2)} was refunded to your wallet.`, requestId.slice(-6));
     }
 
+    if (listingRef && listingSnap?.exists) {
+      const nextBlocks = settleDateBlocks(listingSnap.get('dateBlocks'), requestId, action, kind, now);
+      if (nextBlocks) tx.set(listingRef, { dateBlocks: nextBlocks }, { merge: true });
+    }
     tx.set(r.escrow, escPatch, { merge: true });
     if (r.mirror) tx.set(r.mirror, escPatch, { merge: true });
     if (reqSnap.exists) tx.update(r.request, patchReq);
