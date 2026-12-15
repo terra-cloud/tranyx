@@ -100,4 +100,42 @@ class VehiclePricingRules {
 
     return const VehiclePricingValidationResult(isValid: true);
   }
+
+  /// Largest car wash or delivery fee a host can save. Matches the booking function and the security rules.
+  static const double maxAddonFee = 1000000;
+
+  /// Blank or zero is not charged. Anything else must be a finite amount from 0 up to [maxAddonFee].
+  static String? addonFeeError(String label, String raw) {
+    final t = raw.trim();
+    if (t.isEmpty) return null;
+    final n = double.tryParse(t);
+    if (n == null || n.isNaN || n.isInfinite) {
+      return '$label must be a number. Leave it blank if you do not charge it.';
+    }
+    if (n < 0) {
+      return '$label cannot be negative. Leave it blank or enter 0 if you do not charge it.';
+    }
+    if (n > maxAddonFee) {
+      return '$label cannot be more than ₱${maxAddonFee.toStringAsFixed(0)}.';
+    }
+    return null;
+  }
+
+  /// Blank, zero, and invalid text become 0. Call [addonFeeError] before saving a form value.
+  static double parseAddonFee(String raw) {
+    if (addonFeeError('Fee', raw) != null) return 0;
+    final n = double.tryParse(raw.trim()) ?? 0;
+    return n <= 0 ? 0 : n;
+  }
+
+  /// A stored listing or booking fee. Missing, zero, and unusable values are not charged.
+  static double readAddonFee(dynamic value) {
+    if (value is num) {
+      final n = value.toDouble();
+      if (n.isFinite && n > 0 && n <= maxAddonFee) return n;
+      return 0;
+    }
+    if (value is String) return parseAddonFee(value);
+    return 0;
+  }
 }

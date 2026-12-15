@@ -31,3 +31,4 @@
 | 2026-11-23 | TRAD-15 partner verify and share | IN PROGRESS | Partners sign in with an initial password, must verify email, and the revenue callable returns only their partnerShare. |
 | 2026-12-14 | TRAD-15 partner area on listings | IN PROGRESS | Jobs, vehicle listings, and property listings store areaKey from the address at create. Coordinates-only rows stay unmapped. Partner sign-in stays the admin portal account an admin creates. |
 | 2026-12-14 | TRAD-15 province in areaKey | IN PROGRESS | areaKey is province-place. ñ, Sto./Sta., and City of X fold to the PSGC city. Ambiguous names without a province stay unmapped. Record areas restamps listings and partner licenses. |
+| 2026-12-15 | KAN-154 vehicle car wash and delivery fees | COMMITTED | Optional fixed carWashFee and deliveryFee on vehicle listings. Server snapshots them on the booking. 3% booking fee and host commission stay on the rental base. |

@@ -119,6 +119,8 @@ class _ListVehicleModalState extends State<ListVehicleModalComponent> {
   String _priceWeekly = '';
   String _priceMonthly = '';
   String _extensionPenaltyPerHour = '';
+  String _carWashFee = '';
+  String _deliveryFee = '';
 
   // Location
   String _pickupAddress = '';
@@ -201,6 +203,11 @@ class _ListVehicleModalState extends State<ListVehicleModalComponent> {
       setState(() => _error = pricingValidation.errorMessage);
       return;
     }
+    final addonError = _addonFeeError();
+    if (addonError != null) {
+      setState(() => _error = addonError);
+      return;
+    }
     if (_contractType == 'Custom Contract' && _customTerms.trim().isEmpty) {
       setState(() => _error = 'Please enter your custom contract terms.');
       return;
@@ -269,6 +276,8 @@ class _ListVehicleModalState extends State<ListVehicleModalComponent> {
         driverDailyPrice: double.tryParse(_driverDailyPrice) ?? 0.0,
         driverNote: _driverNote,
         driverLicenseNumber: _driverLicenseNumber,
+        carWashFee: VehiclePricingRules.parseAddonFee(_carWashFee),
+        deliveryFee: VehiclePricingRules.parseAddonFee(_deliveryFee),
       );
 
       // Create vehicle listing with GPS tracker info
@@ -333,6 +342,11 @@ class _ListVehicleModalState extends State<ListVehicleModalComponent> {
       );
       if (!pricingValidation.isValid) {
         setState(() => _error = pricingValidation.errorMessage);
+        return;
+      }
+      final addonError = _addonFeeError();
+      if (addonError != null) {
+        setState(() => _error = addonError);
         return;
       }
       if (_offersDriver) {
@@ -771,6 +785,29 @@ class _ListVehicleModalState extends State<ListVehicleModalComponent> {
                   ),
                 ]);
               }(),
+              div(classes: 'grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4', [
+                _inputField(
+                  'Car Wash Fee (Optional)',
+                  _carWashFee,
+                  (v) => setState(() => _carWashFee = v),
+                  isDark,
+                  placeholder: '0',
+                  type: InputType.number,
+                ),
+                _inputField(
+                  'Delivery Fee (Optional)',
+                  _deliveryFee,
+                  (v) => setState(() => _deliveryFee = v),
+                  isDark,
+                  placeholder: '0',
+                  type: InputType.number,
+                ),
+              ]),
+              p(classes: 'text-xs mt-2 ${isDark ? "text-zinc-400" : "text-zinc-500"}', [
+                Component.text(
+                  'Leave blank or 0 if you do not charge it. Car wash is added to every booking. Delivery is added only when the renter chooses delivery.',
+                ),
+              ]),
               div(classes: 'mt-4', [
                 _inputField(
                   'Late Penalty (Per Hour)',
@@ -974,6 +1011,8 @@ class _ListVehicleModalState extends State<ListVehicleModalComponent> {
                           priceMonthly: double.tryParse(_priceMonthly) ?? 0,
                           extensionRatePerHour: double.tryParse(_extensionPenaltyPerHour) ?? 0,
                           latePenaltyRatePerHour: double.tryParse(_extensionPenaltyPerHour) ?? 0,
+                          carWashFee: VehiclePricingRules.parseAddonFee(_carWashFee),
+                          deliveryFee: VehiclePricingRules.parseAddonFee(_deliveryFee),
                           status: 'Available',
                           fuelType: _fuelType,
                           transmission: _transmission,
@@ -1350,6 +1389,11 @@ class _ListVehicleModalState extends State<ListVehicleModalComponent> {
         ],
       ),
     ]);
+  }
+
+  String? _addonFeeError() {
+    return VehiclePricingRules.addonFeeError('Car Wash Fee', _carWashFee) ??
+        VehiclePricingRules.addonFeeError('Delivery Fee', _deliveryFee);
   }
 
   Component _inputField(
