@@ -353,6 +353,45 @@ describe('rental intervals', () => {
     expect((await bookVehicleAt(at(20, 10), at(20, 11))).ok).toBe(true);
   });
 
+  it('cancel and reject free only that hold, and a second cancel does not refund again', async () => {
+    const a = await bookVehicleAt(at(10, 8), at(10, 12));
+    const b = await bookVehicleAt(at(10, 14), at(10, 18));
+    const base = { kind: 'vehicle' as const, listingId: 'v1', requestId: a.requestId };
+    const cancelled = await bookingAction(deps(), as('renter'), { ...base, idempotencyKey: key(), action: 'cancelRequest' });
+    expect(cancelled.refund).toBe(a.totalPaid);
+    const ids = async () => ((await db.doc('rentals/v1').get()).get('dateBlocks') as Array<Record<string, unknown>>).map((x) => x.requestId);
+    expect(await ids()).toEqual([b.requestId]);
+    const balAfter = await bal('renter');
+    const second = await bookingAction(deps(), as('renter'), { ...base, idempotencyKey: key(), action: 'cancelRequest' });
+    expect(second.alreadyDone).toBe(true);
+    expect(await bal('renter')).toBe(balAfter);
+    expect(await ids()).toEqual([b.requestId]);
+    expect((await bookVehicleAt(at(10, 8), at(10, 12))).ok).toBe(true);
+
+    const declined = await bookVehicleAt(at(11, 8), at(11, 12));
+    await bookingAction(deps(), as('host'), { kind: 'vehicle', listingId: 'v1', requestId: declined.requestId, idempotencyKey: key(), action: 'reject' });
+    const left = await ids();
+    expect(left).not.toContain(declined.requestId);
+    expect(left).toContain(b.requestId);
+  });
+
+  it('an early vehicle return trims the block to the actual return and keeps the 1h grace', async () => {
+    const saved = clock;
+    try {
+      const trip = await bookVehicleAt(at(25, 8), at(25, 18));
+      await db.doc(`rental_requests/${trip.requestId}`).update({ status: 'Booked' });
+      clock = at(25, 12);
+      await bookingAction(deps(), as('host'), { kind: 'vehicle', listingId: 'v1', requestId: trip.requestId, idempotencyKey: key(), action: 'complete' });
+      const blocks = (await db.doc('rentals/v1').get()).get('dateBlocks') as Array<Record<string, unknown>>;
+      expect(blocks).toHaveLength(1);
+      expect(blocks[0]).toMatchObject({ requestId: trip.requestId, endAt: at(25, 12), state: 'booked' });
+      expect((await err(bookVehicleAt(at(25, 12, 30), at(25, 16))))?.code).toBe('failed-precondition');
+      expect((await bookVehicleAt(at(25, 13), at(25, 16))).ok).toBe(true);
+    } finally {
+      clock = saved;
+    }
+  });
+
   it('a per-listing turnaroundMs of 0 allows back-to-back vehicle times', async () => {
     await db.doc('rentals/v1').update({ turnaroundMs: 0 });
     await bookVehicleAt(at(21, 8), at(21, 12));
