@@ -1,3 +1,5 @@
+import 'psgc_city_codes.dart';
+
 // PSA PSGC Third Quarter 2026, as of 30 September 2026. Bundled lookup. No runtime API.
 const String psgcVersion = '2026-Q3';
 /// province slug, place slug, 1 when the place is a city.
@@ -1713,8 +1715,8 @@ String _resolve(String? place, String hint) {
   return '${hits.first.province}-${hits.first.place}';
 }
 
-/// Listing area key from address and place fields. Empty when ambiguous or missing.
-String psgcAreaKeyFromMap(Map data) {
+/// Province-place slug. Empty when the name is missing or ambiguous.
+String legacyAreaKeyFromMap(Map data) {
   final hint = _provinceSlug(data['province']?.toString()) ;
   final regionHint = hint.isNotEmpty ? hint : _provinceSlug(data['region']?.toString());
   for (final key in ['municipality', 'city', 'registeredCity']) {
@@ -1754,4 +1756,13 @@ String psgcAreaKeyFromMap(Map data) {
     if (resolved.isNotEmpty) return resolved;
   }
   return '';
+}
+
+/// City or municipality PSGC code. A stored province-place slug converts to that code.
+String psgcAreaKeyFromMap(Map data) {
+  final direct = data['cityCode']?.toString().trim() ?? '';
+  if (psgcCityCodeKnown(direct)) return direct;
+  final raw = data['areaKey']?.toString().trim() ?? '';
+  if (psgcCityCodeKnown(raw)) return raw;
+  return psgcCityCodeForLegacy(legacyAreaKeyFromMap(data));
 }

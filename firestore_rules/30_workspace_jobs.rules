@@ -24,7 +24,7 @@
           'creatorName', 'creatorType', 'createdAt', 'updatedAt',
           'acknowledgmentDeadline', 'acknowledgmentSlaMinutes', 'acknowledgmentCategory',
           'acknowledgmentStatus', 'acknowledgedAt', 'hiredAt', 'acknowledgmentReminderSent',
-          'areaKey', 'listingFeePaid'
+          'areaKey', 'provinceCode', 'cityCode', 'barangayCode', 'listingFeePaid'
         ])) ||
         // 1b. Creator (Employer): Resetting, re-opening or cancelling an unacknowledged or expired job
         (isCreator &&

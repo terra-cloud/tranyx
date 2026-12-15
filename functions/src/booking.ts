@@ -6,6 +6,7 @@ import {
 } from './money';
 import { parsePackage, promoDiscount, propertyFinancials, vehicleBasePrice } from './pricing';
 import { areaKeyFromLocation } from './partner';
+import { provinceCodeForCity } from './psgc_areas';
 
 /**
  * Phase 4 rentals + properties (vehicle and real estate share this module, `kind` picks the collections).
@@ -185,7 +186,13 @@ export async function bookingRequest(deps: MoneyDeps, auth: CallerAuth | undefin
       const loc = await tx.get(db.doc(`${c.listing}/${listingId}/private/location`));
       if (loc.exists) areaKey = areaKeyFromLocation({ ...l, ...(loc.data() as Doc) });
     }
-    if (areaKey && !str(l.areaKey, 80)) tx.set(listingSnap.ref, { areaKey }, { merge: true });
+    if (areaKey && !str(l.areaKey, 80)) {
+      const provinceCode = provinceCodeForCity(areaKey);
+      tx.set(listingSnap.ref, { areaKey, cityCode: areaKey, ...(provinceCode ? { provinceCode } : {}) }, { merge: true });
+    }
+    const cityCode = str(l.cityCode, 12) || areaKey;
+    const provinceCode = str(l.provinceCode, 12) || provinceCodeForCity(cityCode);
+    const barangayCode = str(l.barangayCode, 12);
     const requestDoc: Doc = {
       ...copied,
       ...extra,
@@ -211,6 +218,9 @@ export async function bookingRequest(deps: MoneyDeps, auth: CallerAuth | undefin
       ...(kind === 'vehicle' ? { brand: l.brand ?? '', model: l.model ?? '', year: l.year ?? '' } : { title: l.title ?? '' }),
       startDate, endDate,
       ...(areaKey ? { areaKey } : {}),
+      ...(cityCode ? { cityCode } : {}),
+      ...(provinceCode ? { provinceCode } : {}),
+      ...(barangayCode ? { barangayCode } : {}),
       ...(promoCode ? { promoCode, discountAmount: discount } : {}),
     };
     const escrowDoc: Doc = {

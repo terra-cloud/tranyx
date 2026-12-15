@@ -714,7 +714,7 @@ service cloud.firestore {
           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
             // Identity & metadata
             'id', 'hostName', 'hostPhotoUrl', 'acceptingBookings', 'status',
-            'isListingFeeWaived', 'listingFeePaid', 'areaKey', 'createdAt', 'updatedAt',
+            'isListingFeeWaived', 'listingFeePaid', 'areaKey', 'provinceCode', 'cityCode', 'barangayCode', 'createdAt', 'updatedAt',
             // Vehicle specs
             'brand', 'model', 'vehicleModel', 'year', 'type', 'vehicleType',
             'plateNumber', 'transmission', 'fuelType', 'seatingCapacity',
@@ -936,7 +936,7 @@ service cloud.firestore {
           'creatorName', 'creatorType', 'createdAt', 'updatedAt',
           'acknowledgmentDeadline', 'acknowledgmentSlaMinutes', 'acknowledgmentCategory',
           'acknowledgmentStatus', 'acknowledgedAt', 'hiredAt', 'acknowledgmentReminderSent',
-          'areaKey', 'listingFeePaid'
+          'areaKey', 'provinceCode', 'cityCode', 'barangayCode', 'listingFeePaid',
         ])) ||
         // 1b. Creator (Employer): Resetting, re-opening or cancelling an unacknowledged or expired job
         (isCreator &&
@@ -1183,7 +1183,7 @@ service cloud.firestore {
             // Identity & metadata
             'id', 'hostName', 'hostPhotoUrl', 'title', 'type', 'category',
             'propertyType', 'description', 'status', 'acceptingBookings',
-            'isListingFeeWaived', 'listingFeePaid', 'areaKey', 'createdAt', 'updatedAt',
+            'isListingFeeWaived', 'listingFeePaid', 'areaKey', 'provinceCode', 'cityCode', 'barangayCode', 'createdAt', 'updatedAt',
             // Pricing & deposit
             'pricePerMonth', 'priceMonthly', 'priceWeekly', 'priceDaily',
             'nightlyPrice', 'weeklyDiscount', 'monthlyDiscount', 'cleaningFee',

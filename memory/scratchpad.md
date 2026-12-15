@@ -1,5 +1,10 @@
 # Scratchpad — web redesign Batch A
 
+## 2026-12-15 PSGC codes
+- Listing areaKey is the city PSGC code. provinceCode and barangayCode sit beside it. Barangay JSON is `/psgc/b/{cityCode}.json`.
+- MapLibre plus Nominatim. The city bounding box from Nominatim search limits the camera, suggestions, and pins. No polygon, so the box is rectangular.
+- Street line and coordinates stay in private/location.
+
 ## 2026-12-14 city partner areas
 - Listing areaKey comes from city/municipality or the city named in the address. Lat/lng alone is unmapped.
 - Partners sign in on the admin portal with the email and password an admin set. They are not signed up in the Tranyx app.

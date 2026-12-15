@@ -1,3 +1,5 @@
+import { PSGC_CITY_CODE, PSGC_LEGACY_KEY, PSGC_PROVINCE_CODE } from './psgc_city_codes';
+
 /** PSA PSGC Third Quarter 2026, as of 30 September 2026. Bundled lookup. No runtime API. */
 export const PSGC_VERSION = '2026-Q3';
 /** province slug, place slug, 1 when the place is a city. */
@@ -1745,7 +1747,7 @@ export function resolveAddress(raw: unknown, provinceHint = ''): string {
   return '';
 }
 
-export function areaKeyFromFields(data: Record<string, unknown> | undefined): string {
+function legacyAreaKeyFromFields(data: Record<string, unknown> | undefined): string {
   if (!data) return '';
   const hint = provinceSlug(data.province) || provinceSlug(data.region);
   const named = [data.municipality, data.city, data.registeredCity].map((value) => String(value ?? '').trim()).find((value) => value);
@@ -1764,4 +1766,23 @@ export function areaKeyFromFields(data: Record<string, unknown> | undefined): st
     if (key) return key;
   }
   return '';
+}
+
+/** City or municipality PSGC code. A province-place slug from older listings converts to that code. */
+export function areaKeyFromFields(data: Record<string, unknown> | undefined): string {
+  if (!data) return '';
+  const direct = String(data.cityCode ?? '').trim();
+  if (/^\d{9,10}$/.test(direct) && PSGC_LEGACY_KEY[direct]) return direct;
+  const raw = String(data.areaKey ?? '').trim();
+  if (/^\d{9,10}$/.test(raw) && PSGC_LEGACY_KEY[raw]) return raw;
+  const legacy = legacyAreaKeyFromFields(data);
+  return PSGC_CITY_CODE[legacy] ?? '';
+}
+
+export function legacyAreaKeyForCity(code: string): string {
+  return PSGC_LEGACY_KEY[String(code ?? '').trim()] ?? '';
+}
+
+export function provinceCodeForCity(code: string): string {
+  return PSGC_PROVINCE_CODE[String(code ?? '').trim()] ?? '';
 }

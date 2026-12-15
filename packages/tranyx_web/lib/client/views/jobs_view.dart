@@ -2,6 +2,7 @@ import 'package:jaspr/dom.dart';
 import 'package:jaspr/jaspr.dart';
 import 'package:web/web.dart' as web;
 import 'package:tranyx_web/components/map_picker.dart';
+import 'package:tranyx_web/components/psgc_place_fields.dart';
 import 'package:tranyx_web/components/navigation_map.dart';
 import 'package:tranyx_web/components/job_selection_guards.dart';
 import 'package:tranyx_web/services/web_interop.dart';
@@ -3672,6 +3673,7 @@ class _CreateJob extends StatelessComponent {
       ),
       if (s.locType == LocType.onsite) ...[
         // Map picker for on-site jobs
+        PsgcPlaceFields(state: s),
         MapPickerComponent(state: s, key: ValueKey('map-${s.hasTracker}-${s.selectedCategory?.id}')),
 
         inputField(

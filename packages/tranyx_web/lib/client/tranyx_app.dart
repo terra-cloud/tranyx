@@ -464,6 +464,25 @@ class TranyxAppState extends State<TranyxApp> {
   double? pickupLat;
   double? pickupLng;
   String pickupAddress = '';
+  String areaProvinceName = '';
+  String areaProvinceCode = '';
+  String areaCityName = '';
+  String areaCityCode = '';
+  String areaBarangayName = '';
+  String areaBarangayCode = '';
+  String streetLine = '';
+  bool areaBarangayRequired = false;
+
+  /// Codes stored on the public listing. The street line stays in private location.
+  Map<String, dynamic> areaCodeFields() {
+    return {
+      if (areaCityCode.isNotEmpty) 'areaKey': areaCityCode,
+      if (areaCityCode.isNotEmpty) 'cityCode': areaCityCode,
+      if (areaProvinceCode.isNotEmpty) 'provinceCode': areaProvinceCode,
+      if (areaBarangayCode.isNotEmpty) 'barangayCode': areaBarangayCode,
+      if (streetLine.isNotEmpty) 'streetLine': streetLine,
+    };
+  }
   double? destinationLat;
   double? destinationLng;
   String destinationAddress = '';
@@ -3359,6 +3378,19 @@ class TranyxAppState extends State<TranyxApp> {
 
     if (isPostingJob) return;
 
+    if (locType == LocType.onsite && areaCityCode.isEmpty) {
+      setState(() => postJobError = 'Choose the province and city for this gig.');
+      return;
+    }
+    if (locType == LocType.onsite && areaBarangayRequired && areaBarangayCode.isEmpty) {
+      setState(() => postJobError = 'Choose the barangay for this gig.');
+      return;
+    }
+    if (locType == LocType.onsite && pickupAddress.isEmpty) {
+      setState(() => postJobError = 'Confirm a map pin inside the city you chose.');
+      return;
+    }
+
     setState(() {
       isPostingJob = true;
       postJobError = null;
@@ -3470,6 +3502,7 @@ class TranyxAppState extends State<TranyxApp> {
         'destinationLat': destinationLat,
         'destinationLng': destinationLng,
         'landmark': jobLandmark.isEmpty ? null : jobLandmark,
+        ...areaCodeFields(),
         'imageUrls': jobImageUrls.isEmpty ? null : jobImageUrls,
         'createdAt': now.millisecondsSinceEpoch,
         'status': 'Open',

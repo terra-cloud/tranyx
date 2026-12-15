@@ -7,6 +7,7 @@ import 'package:web/web.dart' as web;
 import '../tranyx_app.dart';
 import '../../components/ui_helpers.dart';
 import '../../components/map_picker.dart';
+import '../../components/psgc_place_fields.dart';
 import '../../services/web_interop.dart';
 import '../../services/firebase_service.dart';
 import 'contract_viewer.dart';
@@ -274,7 +275,11 @@ class _EditPropertyModalState extends State<EditPropertyModalComponent> {
       );
 
       // Save changes without charging fee
-      await component.appState.firestore.updatePropertyRental(_propertyId!, updatedProperty);
+      await component.appState.firestore.updatePropertyRental(
+        _propertyId!,
+        updatedProperty,
+        area: component.appState.areaCodeFields(),
+      );
 
       // Update local state cache and close modal
       component.appState.setState(() {
@@ -635,6 +640,7 @@ class _EditPropertyModalState extends State<EditPropertyModalComponent> {
                 p(classes: 'text-xs ${isDark ? "text-zinc-400" : "text-zinc-500"} mb-3', [
                   Component.text('Confirm property exact location by panning the map below.'),
                 ]),
+                PsgcPlaceFields(state: component.appState),
                 MapPickerComponent(state: component.appState),
               ]),
             ],

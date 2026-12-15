@@ -6,6 +6,7 @@ import {
 } from './money';
 import { promoDiscount } from './pricing';
 import { areaKeyFromLocation } from './partner';
+import { provinceCodeForCity } from './psgc_areas';
 
 /**
  * Phase 4 jobs / gigs. `escrow/{jobId}` is server-owned (Admin SDK only); amounts come from the
@@ -30,7 +31,7 @@ export const MAX_CODE_ATTEMPTS = 5;
 type Action = (typeof ACTIONS)[number];
 const HOUR = 3_600_000;
 const LISTING_LOCATION_KEYS = [
-  'address', 'landmark', 'location', 'pickupAddress', 'pickupLat', 'pickupLng',
+  'address', 'landmark', 'location', 'streetLine', 'pickupAddress', 'pickupLat', 'pickupLng',
   'destinationAddress', 'destinationLat', 'destinationLng', 'latitude', 'longitude', 'lat', 'lng',
   'nyxianLat', 'nyxianLng', 'currentLocationLat', 'currentLocationLng', 'trackingLat', 'trackingLng',
   'routeHistory',
@@ -120,7 +121,14 @@ export async function jobAction(deps: MoneyDeps, auth: CallerAuth | undefined, d
       }
       const hasLocation = Object.keys(location).length > 0;
       const areaKey = areaKeyFromLocation({ ...fields, ...location });
-      if (areaKey) fields.areaKey = areaKey;
+      if (areaKey) {
+        fields.areaKey = areaKey;
+        fields.cityCode = areaKey;
+        const provinceCode = provinceCodeForCity(areaKey);
+        if (provinceCode) fields.provinceCode = provinceCode;
+      }
+      const barangayCode = str(fields.barangayCode, 12);
+      if (barangayCode && !/^\d{10}$/.test(barangayCode)) delete fields.barangayCode;
       tx.create(jobRef, {
         ...fields, id: jobId, creatorId: uid, status: 'Open', createdAt: now, pricingValue: price,
         applicantCount: 0, recentApplicantPhotos: [], applicantUids: [], hasTracker, hasInspectionHoldback: hasHoldback,
