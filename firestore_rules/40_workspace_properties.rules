@@ -19,7 +19,7 @@
             // Identity & metadata
             'id', 'hostName', 'hostPhotoUrl', 'title', 'type', 'category',
             'propertyType', 'description', 'status', 'acceptingBookings',
-            'isListingFeeWaived', 'listingFeePaid', 'areaKey', 'createdAt', 'updatedAt',
+            'isListingFeeWaived', 'listingFeePaid', 'areaKey', 'provinceCode', 'cityCode', 'barangayCode', 'createdAt', 'updatedAt',
             // Pricing & deposit
             'pricePerMonth', 'priceMonthly', 'priceWeekly', 'priceDaily',
             'nightlyPrice', 'weeklyDiscount', 'monthlyDiscount', 'cleaningFee',

@@ -3779,6 +3779,7 @@ class FirestoreService {
     VehicleRental updatedRental, {
     String? gpsTrackerId,
     List<String>? extraPhotos,
+    Map<String, dynamic>? area,
   }) async {
     final pricingValidation = VehiclePricingRules.validate(
       dailyRate: updatedRental.priceDaily,
@@ -3847,6 +3848,7 @@ class FirestoreService {
     updatedMap['driverNote'] = updatedRental.driverNote ?? '';
     updatedMap['driverLicenseNumber'] = updatedRental.driverLicenseNumber ?? '';
     updatedMap['updatedAt'] = DateTime.now().millisecondsSinceEpoch;
+    if (area != null) updatedMap.addAll(area);
     if (gpsTrackerId != null && gpsTrackerId.trim().isNotEmpty) {
       updatedMap['gpsTrackerId'] = gpsTrackerId.trim();
     } else if (rentalDoc['gpsTrackerId'] != null) {
@@ -4062,7 +4064,7 @@ class FirestoreService {
   }
 
   /// Create a new property rental posting (0% Free Listing - ₱0.00 upfront fee)
-  Future<String> createPropertyRental(PropertyRental property) async {
+  Future<String> createPropertyRental(PropertyRental property, {Map<String, dynamic>? area}) async {
     final pricingValidation = PropertyPricingRules.validate(
       priceDaily: property.dailyRate,
       priceWeekly: property.weeklyRate,
@@ -4085,7 +4087,9 @@ class FirestoreService {
 
     // Post property document
     final url = '$_firestoreBase/properties';
-    final split = splitListingLocation(property.toMap());
+    final posted = property.toMap();
+    if (area != null) posted.addAll(area);
+    final split = splitListingLocation(posted);
     final result = await _post(
       url,
       _toFirestoreFields(split.publicFields),
@@ -4142,7 +4146,7 @@ class FirestoreService {
   }
 
   /// Update an existing property rental posting (only if no active or pending bookings exist)
-  Future<void> updatePropertyRental(String propertyId, PropertyRental updatedProperty) async {
+  Future<void> updatePropertyRental(String propertyId, PropertyRental updatedProperty, {Map<String, dynamic>? area}) async {
     final pricingValidation = PropertyPricingRules.validate(
       priceDaily: updatedProperty.dailyRate,
       priceWeekly: updatedProperty.weeklyRate,
@@ -4205,6 +4209,7 @@ class FirestoreService {
       updatedMap['hostVerificationTier'] = propDoc['hostVerificationTier'];
     }
     updatedMap['updatedAt'] = DateTime.now().millisecondsSinceEpoch;
+    if (area != null) updatedMap.addAll(area);
 
     // Remove null values so setDocument's updateMask does not delete existing fields
     updatedMap.removeWhere((_, value) => value == null);

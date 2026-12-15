@@ -120,7 +120,8 @@
       return isClaimAdmin() && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
         'amount', 'status', 'employerFees', 'totalEscrowed', 'refundAmount', 'price', 'payout',
         'releasedAmount', 'releasedTo', 'refundedTo', 'employerId', 'creatorId', 'workerId',
-        'nyxianId', 'hostId', 'renteeId', 'renterId', 'totalPaid', 'holdbackAmount'
+        'nyxianId', 'hostId', 'renteeId', 'renterId', 'totalPaid', 'holdbackAmount',
+        'carWashFee', 'deliveryFee'
       ]);
     }
 

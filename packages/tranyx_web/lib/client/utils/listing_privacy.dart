@@ -7,6 +7,7 @@ const Set<String> kExactListingLocationKeys = {
   'address',
   'landmark',
   'location',
+  'streetLine',
   'pickupAddress',
   'pickupLat',
   'pickupLng',
@@ -45,9 +46,11 @@ ListingLocationSplit splitListingLocation(Map data) {
     publicFields['addressPublic'] = kPublicAddressMask;
   }
   final areaKey = listingAreaKey(data);
-  final current = publicFields['areaKey'];
-  if (areaKey.isNotEmpty && (current == null || current.toString().trim().isEmpty)) {
+  if (areaKey.isNotEmpty) {
     publicFields['areaKey'] = areaKey;
+    publicFields['cityCode'] = areaKey;
+    final provinceCode = psgcProvinceCodeForCity(areaKey);
+    if (provinceCode.isNotEmpty) publicFields['provinceCode'] = provinceCode;
   }
   return ListingLocationSplit(publicFields, privateFields);
 }

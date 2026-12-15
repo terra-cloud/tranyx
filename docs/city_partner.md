@@ -70,7 +70,7 @@ Clients do not write these. Rules allow a super admin (`isClaimAdmin`) to read t
 | Collection | Id | Purpose |
 | --- | --- | --- |
 | `partners/{partnerId}` | Auth uid | Profile: `areas`, `areaKeys`, `licenseStart`, `termMonths`, `renewalDate`, `licenseFeePaid`, `status` (`active` \| `suspended` \| `expired`), `partnerShareBps`, `tranyxShareBps`, `targets` |
-| `area_assignments/{areaKey}` | `province-place` slug | `{ partnerId, active, city, municipality, province, region, areaKey }`. `active: true` is the exclusive lock |
+| `area_assignments/{areaKey}` | city PSGC code, and the older `province-place` slug during the changeover | `{ partnerId, active, city, municipality, province, region, areaKey, cityCode, legacyAreaKey }`. `active: true` is the exclusive lock |
 | `partner_audit_log/{id}` | `pa_<action>_<partnerId>_<ms>` | Every admin and review action |
 | `area_revenue/{id}` | `<source>_<sourceId>` or that id plus `__reversal` | One settled or reversing line |
 | `area_revenue_index/{id}` | same ids | Idempotency. Not readable by clients |
@@ -82,7 +82,7 @@ Clients do not write these. Rules allow a super admin (`isClaimAdmin`) to read t
 
 ### Area on existing records
 
-`areaKey` is `province-place`, for example `samar-calbayog-city` or `batangas-san-jose`. The place slug folds ñ to n, reads Sto./Sta. as Santo/Santa, and treats `City of X`, `X City`, and a unique bare city name as the same city. A name that exists in more than one province, with no province on the listing, stays unmapped. Coordinates alone stay unmapped. Record areas from City Partners restamps listings, bookings, users, revenue lines, and partner licenses onto the new keys. A partner token cannot list a collection unless the query is `where('areaKey', '==', <their key>)`. Rules only check that the key is in the partner's `areaKeys`. Guests and normal users are unchanged. Staff and admin claims are unchanged.
+`areaKey` is the city or municipality PSGC code, for example Calbayog City `0806003000`. Names are display only. A listing also stores `provinceCode` and, when the form picked one, `barangayCode`. Barangay names load from `/psgc/b/{provinceCode}.json`, keyed by city code, once per province. The eight Special Geographic Area municipalities use `1999900000`. The street line and coordinates stay in `private/location`. The place name still folds ñ to n, reads Sto./Sta. as Santo/Santa, and treats `City of X`, `X City`, and a unique bare city name as the same city. A name that exists in more than one province, with no province on the listing, stays unmapped. Coordinates alone stay unmapped, and barangay stays empty when the old address did not name one. Record areas from City Partners restamps listings, bookings, users, revenue lines, and partner licenses onto the city code and keeps the older `province-place` slug on the license so both styles remain visible. A partner token cannot list a collection unless the query is `where('areaKey', '==', <their key>)`. Rules only check that the key is in the partner's `areaKeys`. Guests and normal users are unchanged. Staff and admin claims are unchanged.
 
 Partner tokens cannot read raw `users` (email, phone, wallet), `settings/platform_fees`, `platform_config`, `config`, `system_config`, KYC, escrow money, exact `private/location`, or another area's listings, jobs, bookings, or tickets. `directory` kind `users` returns `uid`, a shortened `displayName`, `areaKey`, `city`, `accountType`, and `partnerReview` only.
 

@@ -90,6 +90,6 @@ List<ListingTextBlock> parseListingDescription(String raw) {
   return blocks;
 }
 
-/// Province plus city or municipality. Same rules as the functions PSGC lookup.
+/// City or municipality PSGC code. Same rules as the functions lookup.
 /// A unique city can omit the province. An ambiguous name, or coordinates alone, returns empty.
 String listingAreaKey(Map data) => psgcAreaKeyFromMap(data);
