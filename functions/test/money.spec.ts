@@ -417,6 +417,9 @@ describe('rental intervals', () => {
     expect(listing.endDate).toBe(at(10, 12));
     expect(listing.status).toBe('Awaiting Signature');
     expect((await err(bookingAction(deps(), as('renter'), { kind: 'vehicle', listingId: 'v1', requestId: later.requestId, idempotencyKey: key(), action: 'approve' })))?.code).toBe('permission-denied');
+    expect((await err(bookingAction(deps(), as('other'), { kind: 'vehicle', listingId: 'v1', requestId: later.requestId, idempotencyKey: key(), action: 'approve' })))?.code).toBe('permission-denied');
+    expect((await err(bookingAction(deps(), as('other', { role: 'admin', admin: true }), { kind: 'vehicle', listingId: 'v1', requestId: later.requestId, idempotencyKey: key(), action: 'approve' })))?.code).toBe('permission-denied');
+    expect((await db.doc(`rental_requests/${later.requestId}`).get()).get('status')).toBe('Pending');
   });
 
   it('refuses approval over a booked block or an expired hold, and a cancel with no escrow still drops the hold', async () => {

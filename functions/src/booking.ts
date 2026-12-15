@@ -492,17 +492,14 @@ async function closeWithoutEscrow(opts: {
 
 async function approveInTransaction(opts: {
   tx: Transaction; db: MoneyDeps['db']; uid: string; d: Doc; kind: Kind;
-  requestId: string; listingId?: string; key: string; now: number; staffToken: boolean;
-  callerSnap: DocumentSnapshot; reqSnap: DocumentSnapshot; escSnap: DocumentSnapshot;
+  requestId: string; listingId?: string; key: string; now: number;
+  reqSnap: DocumentSnapshot; escSnap: DocumentSnapshot;
 }) {
-  const { tx, db, uid, d, kind, requestId, listingId, key, now, staffToken, callerSnap, reqSnap, escSnap } = opts;
+  const { tx, db, uid, d, kind, requestId, listingId, key, now, reqSnap, escSnap } = opts;
   if (!reqSnap.exists || !escSnap.exists) throw new HttpsError('failed-precondition', 'No funds are held for this booking.');
   const q = reqSnap.data() as Doc;
   const e = escSnap.data() as Doc;
-  const hostId = str(e.hostId || q.hostId, 128);
   const renteeId = str(e.renteeId || q.renteeId, 128);
-  const isStaff = staffToken || userDocIsStaff(callerSnap.data());
-  if (!(uid === hostId || isStaff)) throw new HttpsError('permission-denied', 'Only the host can do this.');
   if (String(q.status ?? '') !== 'Pending') throw new HttpsError('failed-precondition', 'The request is not pending.');
   if (e.status !== 'Held') throw new HttpsError('failed-precondition', 'This booking cannot be approved right now.');
   const c = C[kind];
@@ -515,6 +512,7 @@ async function approveInTransaction(opts: {
   ]);
   if (!listingSnap.exists) throw new HttpsError('not-found', 'Listing not found.');
   const listing = listingSnap.data() as Doc;
+  if (uid !== str(listing.hostId, 128)) throw new HttpsError('permission-denied', 'Only the listing owner can approve this request.');
   const blocks = Array.isArray(listing.dateBlocks) ? listing.dateBlocks as Doc[] : [];
   const mine = blocks.find((b) => b && String(b.requestId ?? '') === requestId);
   if (!mine || !isLiveHold(mine, now)) throw new HttpsError('failed-precondition', 'This request no longer holds those times.');
@@ -630,7 +628,7 @@ export async function bookingAction(deps: MoneyDeps, auth: CallerAuth | undefine
     const r = refs(deps, kind, requestId, listingId);
     const [escSnap, reqSnap, callerSnap] = await Promise.all([tx.get(r.escrow), tx.get(r.request), tx.get(db.doc(`users/${uid}`))]);
     if (action === 'approve') {
-      return approveInTransaction({ tx, db, uid, d, kind, requestId, listingId, key, now, staffToken, callerSnap, reqSnap, escSnap });
+      return approveInTransaction({ tx, db, uid, d, kind, requestId, listingId, key, now, reqSnap, escSnap });
     }
     if (!escSnap.exists) {
       if (reqSnap.exists && (action === 'cancelRequest' || action === 'reject')) {
