@@ -1,5 +1,14 @@
 # Scratchpad — web redesign Batch A
 
+## 2026-12-19 listing compliance privacy
+- Public `rentals` no longer accept `plateNumber`, `ltoCrNumber`, `ltoOrNumber`, `insurancePolicyNumber`, `driverLicenseNumber`, `gpsTrackerId`, or `signatureHash`. Those values go to `rentals/{id}/private/compliance`.
+- Public `properties` no longer accept `signatureHash`. The hash stays on the party-only request and contract docs. Owner/staff read `properties/{id}/private/compliance`.
+- `private/location` is unchanged: any signed-in user can still read exact address. `private/compliance` is owner or staff only.
+- Web create/edit/GPS/sign paths strip those keys from the public doc. Owner views merge `private/compliance`. Guests and other signed-in users do not.
+- `applicantUids` stays on the public job. Web `getAppliedJobs` and jobs_view `hasApplied` query that array. Rules let an applicant update it. Moving it would break those queries and the mobile `arrayContains` applied-jobs query, which this change does not touch. The array holds Firebase uids only. Jobs do not store email or phone on the public doc.
+- Mobile still writes the old public fields. After these rules deploy, those mobile creates/edits/signs fail until a later mobile change. That deferral is intentional.
+- Backfill: `tool/migrate_listing_compliance.mjs` is dry-run by default. Do not run `--apply` on prod until Zeus approves. Emulator apply was tested. Legacy public docs keep the old fields until that backfill.
+
 ## 2026-12-15 Electric vehicles
 - VehicleType.electric is the catalog type. fuelType already had Gasoline/Diesel/Electric/Hybrid. Specs show for type electric or fuelType Electric. Hybrid does not require them.
 - Brands and models are under VehicleType.electric in VehicleSpecDatabase. BYD, Tesla, MG, Nissan Leaf, Hyundai, Kia, BMW, Mercedes-Benz, Volvo, Porsche, VinFast, GAC Aion, Geely, Chery, Omoda, Jaecoo, Zeekr, Wuling, Ora, Changan, Xpeng.
