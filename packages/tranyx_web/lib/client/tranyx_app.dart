@@ -8500,6 +8500,9 @@ class TranyxAppState extends State<TranyxApp> {
     }
   }
 
+  bool _isKycMediaRef(String value) =>
+      value.startsWith('kyc_private/') || value.startsWith('https://');
+
   Future<void> submitIdVerification({
     required String idType,
     required String idNumber,
@@ -8511,6 +8514,11 @@ class TranyxAppState extends State<TranyxApp> {
     final token = SessionStorage.idToken;
     if (uid == null || token == null) return;
 
+    if (!_isKycMediaRef(frontUrl) || !_isKycMediaRef(selfieUrl) || (backUrl.isNotEmpty && !_isKycMediaRef(backUrl))) {
+      showAppToast('Submission Failed ❌', 'Please re-upload your ID photos.');
+      return;
+    }
+
     setState(() => isLoadingKyc = true);
     try {
       final dbSvc = FirestoreService(token, _handleTokenRefresh);
@@ -8519,6 +8527,7 @@ class TranyxAppState extends State<TranyxApp> {
       final existingDoc = await dbSvc.getKycSubmission(uid) ?? {};
       final nowMs = DateTime.now().millisecondsSinceEpoch;
 
+      // New uploads store kyc_private/{uid}/... paths. Legacy https URLs stay readable.
       final updatedDoc = {
         ...existingDoc,
         'uid': uid,
@@ -8556,6 +8565,11 @@ class TranyxAppState extends State<TranyxApp> {
     final uid = SessionStorage.uid;
     final token = SessionStorage.idToken;
     if (uid == null || token == null) return;
+
+    if (!_isKycMediaRef(documentUrl)) {
+      showAppToast('Submission Failed ❌', 'Please re-upload your clearance document.');
+      return;
+    }
 
     setState(() => isLoadingKyc = true);
     try {
