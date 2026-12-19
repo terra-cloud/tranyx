@@ -1,5 +1,12 @@
 # Scratchpad — web redesign Batch A
 
+## 2026-12-19 Storage listing lockdown
+- `allow read` is `get` plus `list`. Public upload URLs only need `get`.
+- `uploads/{uid}/{allPaths=**}` is now `allow get: if true; allow list: if false`. The catch-all uses the same split so it cannot re-open listing.
+- Direct `get` of `uploads/{uid}/...` stays public. Unauthenticated `list` of `uploads/` and `uploads/{uid}/` is denied.
+- No private Storage prefix on develop yet. When `kyc_private/` lands, keep `allow read: if false` there and do not let a catch-all re-open it.
+- Check: `npx firebase-tools emulators:exec --only storage --project demo-tranyx "node firestore_rules/test/storage_listing_rules.mjs"`.
+
 ## 2026-12-15 Electric vehicles
 - VehicleType.electric is the catalog type. fuelType already had Gasoline/Diesel/Electric/Hybrid. Specs show for type electric or fuelType Electric. Hybrid does not require them.
 - Brands and models are under VehicleType.electric in VehicleSpecDatabase. BYD, Tesla, MG, Nissan Leaf, Hyundai, Kia, BMW, Mercedes-Benz, Volvo, Porsche, VinFast, GAC Aion, Geely, Chery, Omoda, Jaecoo, Zeekr, Wuling, Ora, Changan, Xpeng.
