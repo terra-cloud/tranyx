@@ -60,9 +60,11 @@
         isValidVehiclePricing(request.resource.data) && vehicleAddonFeesOk(request.resource.data) &&
         evSpecsOk(request.resource.data) &&
         !hasExactListingLocation(request.resource.data) &&
+        !hasVehicleComplianceFields(request.resource.data) &&
         !('dateBlocks' in request.resource.data);
       
       allow update: if !listingUpdateTouchesExactLocation() &&
+        !listingUpdateTouchesVehicleCompliance() &&
         !request.resource.data.diff(resource.data).affectedKeys().hasAny(['dateBlocks']) && (
         // 1. Host (Vehicle Owner): Can update vehicle/price details & accept bookings when not actively rented
         (isActiveUser() && resource.data.hostId == request.auth.uid && 
@@ -79,7 +81,7 @@
             'isListingFeeWaived', 'listingFeePaid', 'areaKey', 'provinceCode', 'cityCode', 'barangayCode', 'createdAt', 'updatedAt',
             // Vehicle specs
             'brand', 'model', 'vehicleModel', 'year', 'type', 'vehicleType',
-            'plateNumber', 'transmission', 'fuelType', 'evSpecs', 'seatingCapacity',
+            'transmission', 'fuelType', 'evSpecs', 'seatingCapacity',
             'mileageLimitPerDay', 'minDriverAge', 'fuelPolicy', 'description', 'features',
             // Pricing & deposit
             'price12h', 'hourlyRate', 'priceDaily', 'PricePerDay', 'pricePerDay',
@@ -89,14 +91,13 @@
             'securityDepositPolicy',
             // Location & compliance
             'addressPublic',
-            'ltoCrNumber', 'ltoOrNumber', 'insuranceProvider', 'insurancePolicyNumber',
-            'franchisePermit', 'gpsTrackerId',
+            'insuranceProvider', 'franchisePermit',
             // Photos & legal terms
             'photoUrl', 'interiorPhotoUrl', 'frontPhotoUrl', 'backPhotoUrl',
             'extraPhotos', 'contractType', 'contractTerms', 'legalTerms',
             'termsPreset', 'termsTitle', 'termsContent', 'requireRenteeSignature',
             // Driver options
-            'offersDriver', 'driverDailyPrice', 'driverNote', 'driverLicenseNumber',
+            'offersDriver', 'driverDailyPrice', 'driverNote',
             // Trip & rentee fields
             'renteeId', 'renteeName', 'renteePhotoUrl', 
             'renteePhone', 'renteeRating', 'startEpoch', 'endEpoch', 'expectedReturnEpoch', 
@@ -141,7 +142,7 @@
             ('renterId' in resource.data && resource.data.renterId == request.auth.uid) ||
             ('currentRequestId' in resource.data))) &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-            'status', 'renteeSignatureName', 'signedAt', 'signatureHash', 
+            'status', 'renteeSignatureName', 'signedAt',
             'currentRequestId', 'renteeLicenseNumber'
           ])
         ) ||
@@ -159,10 +160,22 @@
       );
 
       match /private/{docId} {
-        allow read: if isAuthenticated() && docId == 'location' && !isPartnerToken();
-        allow create, update: if isActiveUser() && docId == 'location' && (
-          get(/databases/$(database)/documents/rentals/$(rentalId)).data.hostId == request.auth.uid ||
-          get(/databases/$(database)/documents/rentals/$(rentalId)).data.renteeId == request.auth.uid
+        allow read: if !isPartnerToken() && (
+          (isAuthenticated() && docId == 'location') ||
+          (docId == 'compliance' && (
+            isAdminOrStaff() ||
+            (isAuthenticated() && get(/databases/$(database)/documents/rentals/$(rentalId)).data.hostId == request.auth.uid)
+          ))
+        );
+        allow create, update: if (
+          (isActiveUser() && docId == 'location' && (
+            get(/databases/$(database)/documents/rentals/$(rentalId)).data.hostId == request.auth.uid ||
+            get(/databases/$(database)/documents/rentals/$(rentalId)).data.renteeId == request.auth.uid
+          )) ||
+          (docId == 'compliance' && (
+            (isActiveUser() && get(/databases/$(database)/documents/rentals/$(rentalId)).data.hostId == request.auth.uid) ||
+            isAdminOrStaff()
+          ))
         );
         allow delete: if (isActiveUser() && get(/databases/$(database)/documents/rentals/$(rentalId)).data.hostId == request.auth.uid) || isAdminOrStaff();
       }
