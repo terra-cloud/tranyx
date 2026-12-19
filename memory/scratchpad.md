@@ -1,5 +1,12 @@
 # Scratchpad — web redesign Batch A
 
+## 2026-12-19 Nyxian job acknowledgment 403
+- ACKNOWLEDGE & START JOB on web called `acknowledgeJob` in `packages/tranyx_web/lib/services/firebase_service.dart`, which spread the fetched job into `createOrUpdate('jobs/$jobId', ...)`.
+- `getDocument` merges `jobs/{id}/private/location` onto the job. `_splitListingWrite` strips those keys again, then `createOrUpdate` PATCHes with no updateMask. `_toFirestoreFields` omits nulls, so stored nulls such as `jobDate` and `imageUrls` are deleted.
+- Jobs update rules (`firestore_rules/30_workspace_jobs.rules` `isJobParticipantUpdate` worker branch) allow the assigned Nyxian to change only `status`, `receiptUrl`, `nyxianRated`, `acknowledgedAt`, `acknowledgmentStatus`, `updatedAt`. Deleting other keys is PERMISSION_DENIED. Status strings `Awaiting Acknowledgment` → `In Progress` and `acceptedApplicantId` already matched.
+- Fix: masked `setDocument` of those four acknowledgment fields. Rules were not loosened. Mobile `job_repository.dart` already uses `jobRef.update` with the same fields, so it did not share this 403.
+- Same full-document `createOrUpdate` pattern remains on expire/reminder/reset; those were left alone.
+
 ## 2026-12-19 Web reCAPTCHA Enterprise removal
 - Zeus asked to take reCAPTCHA Enterprise App Check off Tranyx Web so callable transactions work while prod Cloud Functions already have `ENFORCE_APP_CHECK=false`.
 - Removed `firebase-app-check-compat.js`, `window.getAppCheckToken`, `kProdRecaptchaEnterpriseSiteKey`, `getAppCheckTokenJs`, and the `X-Firebase-AppCheck` header on web callables and Nyx Firebase AI Logic.
