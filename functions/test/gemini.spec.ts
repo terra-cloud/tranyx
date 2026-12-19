@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { runGeminiAssist } from '../src/gemini';
+import { generateGeminiContent, parseStrictJsonObject, runGeminiAssist } from '../src/gemini';
 
 describe('geminiAssist', () => {
   it('rejects a signed-out caller', async () => {
@@ -35,5 +35,18 @@ describe('geminiAssist', () => {
     }, { apiKey: 'DUMMY_GEMINI_KEY', fetchFn });
     expect(result).toMatchObject({ mismatch: true, title: 'Plumber', categoryLabel: 'Accounting' });
     expect(JSON.stringify(result)).not.toContain('DUMMY_GEMINI_KEY');
+  });
+
+  it('sends multimodal inlineData through the same REST helper', async () => {
+    let body: any;
+    await generateGeminiContent({
+      apiKey: 'DUMMY_GEMINI_KEY',
+      fetchFn: (async (_url: string, init?: RequestInit) => {
+        body = JSON.parse(String(init?.body ?? '{}'));
+        return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"riskLevel":"low"}' }] } }] }), { status: 200 });
+      }) as typeof fetch,
+    }, { prompt: 'kyc', images: [{ mimeType: 'image/jpeg', data: 'abc' }], json: true });
+    expect(body.contents[0].parts[1].inlineData).toEqual({ mimeType: 'image/jpeg', data: 'abc' });
+    expect(parseStrictJsonObject('{"riskLevel":"low"}')).toEqual({ riskLevel: 'low' });
   });
 });

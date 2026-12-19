@@ -99,6 +99,15 @@ describe('uploadImage to Firebase Storage', () => {
     expect(savedFiles).toHaveLength(0);
   });
 
+  it('stores KYC images under kyc_private without a download token and returns the path', async () => {
+    const res = await uploadImage(deps(), 'user123', { imageBase64: png64, name: 'id.png', purpose: 'kyc', slot: 'id_front' });
+    expect(savedFiles).toHaveLength(1);
+    expect(savedFiles[0].path).toMatch(/^kyc_private\/user123\/id_front_\d+_[a-f0-9]+\.png$/);
+    expect(savedFiles[0].options?.metadata?.metadata?.firebaseStorageDownloadTokens).toBeUndefined();
+    expect(res).toEqual({ path: savedFiles[0].path });
+    expect(JSON.stringify(res)).not.toContain('uploads/');
+  });
+
   it('saves file to Firebase Storage bucket and returns public download URL with token', async () => {
     const res = await uploadImage(deps(), 'user123', { imageBase64: png64, name: 'receipt.png' });
     expect(savedFiles).toHaveLength(1);
