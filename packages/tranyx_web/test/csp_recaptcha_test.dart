@@ -29,4 +29,14 @@ void main() {
     expect(csp, contains('frame-src'));
     expect(csp, contains('https://recaptcha.google.com/recaptcha/'));
   });
+
+  test('web shell keeps Phone Auth reCAPTCHA and does not activate App Check', () {
+    final html = File('web/index.html').readAsStringSync();
+    expect(html, contains('firebase.auth.RecaptchaVerifier'));
+    expect(html, contains("id=\"recaptcha-container\""));
+    expect(html, isNot(contains('firebase-app-check-compat')));
+    expect(html, isNot(contains('ReCaptchaEnterpriseProvider')));
+    expect(html, isNot(contains('getAppCheckToken')));
+    expect(html, isNot(contains('firebase.appCheck')));
+  });
 }

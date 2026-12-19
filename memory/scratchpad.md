@@ -1,5 +1,35 @@
 # Scratchpad — web redesign Batch A
 
+## 2026-12-19 Web reCAPTCHA Enterprise removal
+- Zeus asked to take reCAPTCHA Enterprise App Check off Tranyx Web so callable transactions work while prod Cloud Functions already have `ENFORCE_APP_CHECK=false`.
+- Removed `firebase-app-check-compat.js`, `window.getAppCheckToken`, `kProdRecaptchaEnterpriseSiteKey`, `getAppCheckTokenJs`, and the `X-Firebase-AppCheck` header on web callables and Nyx Firebase AI Logic.
+- Phone Auth SMS still creates `firebase.auth.RecaptchaVerifier` on `#recaptcha-container`. That path is Firebase Auth, not App Check.
+- Mobile `packages/tranyx_mobile` Play Integrity / App Attest is untouched. Functions `.env.*` still set `ENFORCE_APP_CHECK=false`. The `defineBoolean` default is false.
+
+## 2026-12-19 KYC pre-screening and private documents
+- Gemini REST helper now accepts inline image parts. Screening uses gemini-3.6-flash and GEMINI_API_KEY. Invalid JSON or HTTP failure stores status failed, recommendedAction manual_review, confidence 0.
+- Results live in kyc_screenings/{uid} with no client match block. kyc_submissions stays owner-writable.
+- staffKyc actions: getScreening {uid}, getScreenings {uids}, rescreen {uid, section?}, getDocumentUrls {uid}. Admin or staff claims only. App Check follows ENFORCE_APP_CHECK.
+- New web KYC files are stored at kyc_private/{uid}/... with no download token. storage.rules deny public read. uploads/{uid} stays public for listing and profile images.
+- Screening reads private objects with the Admin SDK and legacy Firebase Storage URLs only after host/bucket checks.
+- Mobile KYC upload is unchanged in this phase.
+
+## 2026-12-19 Storage listing lockdown
+- `allow read` is `get` plus `list`. Public upload URLs only need `get`.
+- `uploads/{uid}/{allPaths=**}` is now `allow get: if true; allow list: if false`. The catch-all uses the same split so it cannot re-open listing.
+- Direct `get` of `uploads/{uid}/...` stays public. Unauthenticated `list` of `uploads/` and `uploads/{uid}/` is denied.
+- `kyc_private/{uid}` stays `allow read: if false`. Catch-alls must not re-open that prefix.
+- Check: `npx firebase-tools emulators:exec --only storage --project demo-tranyx "node firestore_rules/test/storage_listing_rules.mjs"`.
+
+## 2026-12-19 listing compliance privacy
+- Public `rentals` no longer accept `plateNumber`, `ltoCrNumber`, `ltoOrNumber`, `insurancePolicyNumber`, `driverLicenseNumber`, `gpsTrackerId`, or `signatureHash`. Those values go to `rentals/{id}/private/compliance`.
+- Public `properties` no longer accept `signatureHash`. The hash stays on the party-only request and contract docs. Owner/staff read `properties/{id}/private/compliance`.
+- `private/location` is unchanged: any signed-in user can still read exact address. `private/compliance` is owner or staff only.
+- Web create/edit/GPS/sign paths strip those keys from the public doc. Owner views merge `private/compliance`. Guests and other signed-in users do not.
+- `applicantUids` stays on the public job. Web `getAppliedJobs` and jobs_view `hasApplied` query that array. Rules let an applicant update it. Moving it would break those queries and the mobile `arrayContains` applied-jobs query, which this change does not touch. The array holds Firebase uids only. Jobs do not store email or phone on the public doc.
+- Mobile still writes the old public fields. After these rules deploy, those mobile creates/edits/signs fail until a later mobile change. That deferral is intentional.
+- Backfill: `tool/migrate_listing_compliance.mjs` is dry-run by default. Do not run `--apply` on prod until Zeus approves. Emulator apply was tested. Legacy public docs keep the old fields until that backfill.
+
 ## 2026-12-15 Electric vehicles
 - VehicleType.electric is the catalog type. fuelType already had Gasoline/Diesel/Electric/Hybrid. Specs show for type electric or fuelType Electric. Hybrid does not require them.
 - Brands and models are under VehicleType.electric in VehicleSpecDatabase. BYD, Tesla, MG, Nissan Leaf, Hyundai, Kia, BMW, Mercedes-Benz, Volvo, Porsche, VinFast, GAC Aion, Geely, Chery, Omoda, Jaecoo, Zeekr, Wuling, Ora, Changan, Xpeng.

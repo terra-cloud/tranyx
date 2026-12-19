@@ -66,7 +66,6 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.1/firebase-app-compat.js" crossorigin="anonymous"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.1/firebase-auth-compat.js" crossorigin="anonymous"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.1/firebase-firestore-compat.js" crossorigin="anonymous"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.12.1/firebase-app-check-compat.js" crossorigin="anonymous"></script>
 
   <!-- Buffer Polyfill loaded BEFORE Solana web3.js -->
   <script src="/buffer.min.js"></script>
@@ -1030,29 +1029,6 @@
       } catch (e) {
         console.error("signSolanaMessage failed:", e);
         throw e;
-      }
-    };
-
-    // App Check for money callables. Firebase JS 10.12 treats a string passed to activate() as
-    // ReCaptchaV3Provider (exchangeRecaptchaV3Token). Production registration is reCAPTCHA
-    // Enterprise / Fraud Defense (exchangeRecaptchaEnterpriseToken). A classic token is not
-    // substituted: if the Enterprise provider is missing, no token is returned and enforced
-    // callables stay fail-closed.
-    window.getAppCheckToken = async function (config, siteKey) {
-      try {
-        if (!siteKey || !window.firebase || !firebase.appCheck) return null;
-        const Enterprise = firebase.appCheck.ReCaptchaEnterpriseProvider;
-        if (typeof Enterprise !== 'function') return null;
-        if (!firebase.apps.length) firebase.initializeApp(config);
-        if (!window.__tyxAppCheckActive) {
-          firebase.appCheck().activate(new Enterprise(siteKey), true);
-          window.__tyxAppCheckActive = true;
-        }
-        const t = await firebase.appCheck().getToken();
-        return t && t.token ? t.token : null;
-      } catch (e) {
-        console.warn("App Check unavailable:", e);
-        return null;
       }
     };
 
