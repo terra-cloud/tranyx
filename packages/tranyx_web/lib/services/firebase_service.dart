@@ -55,18 +55,6 @@ class FirebaseConfig {
   }
 }
 
-/// Public reCAPTCHA Enterprise site key (Website/Score). Domains: tranyx.app,
-/// uat.tranyx.app, dev.tranyx.app, adminpanel.tranyx.app. Dev and UAT builds
-/// still send no App Check token.
-const String kProdRecaptchaEnterpriseSiteKey = '6LfFzhIuAAAAAJsrrr090GglBeBeWeyYgjo6JOaK';
-
-const String _appCheckSiteKey = String.fromEnvironment('ENV', defaultValue: 'dev') == 'prod'
-    ? kProdRecaptchaEnterpriseSiteKey
-    : '';
-
-/// Site key sent with Firebase AI Logic. Empty outside production.
-String get tranyxAppCheckSiteKey => _appCheckSiteKey;
-
 /// Reads dart-define ENV (dev | uat | prod) and returns the matching Firebase config.
 /// Default: dev
 FirebaseConfig _getEnvironmentConfig() {
@@ -682,33 +670,79 @@ class FirestoreService {
   // ── Utility ────────────────────────────────────────────────
   Future<void> setDocument(String path, Map data) async {
     if (data.isEmpty) return;
+    final original = Map<String, dynamic>.from(data);
     final payload = await _splitListingWrite(path, data);
-    if (payload.isEmpty) return;
+    if (payload.isNotEmpty) {
+      final url = '$_firestoreBase/$path';
+      final body = _toFirestoreFields(payload);
+      final queryString = payload.keys.map((k) => 'updateMask.fieldPaths=${k.toString()}').join('&');
+      await _patch(
+        '$url?$queryString',
+        body,
+        idToken,
+        _refreshToken,
+      );
+    }
+    await _deletePublicComplianceFields(path, original);
+  }
+
+  Future<void> createOrUpdate(String path, Map data) async {
+    final original = Map<String, dynamic>.from(data);
+    final payload = await _splitListingWrite(path, data);
+    if (payload.isNotEmpty) {
+      final url = '$_firestoreBase/$path';
+      final body = _toFirestoreFields(payload);
+      await _patch(url, body, idToken, _refreshToken);
+    }
+    await _deletePublicComplianceFields(path, original);
+  }
+
+  /// Exact address, coordinates, and vehicle compliance never stay on the world-readable listing.
+  Future<Map> _splitListingWrite(String path, Map data) async {
+    if (!_isPublicListingPath(path)) return data;
+    final split = splitListingLocation(data);
+    await _writePrivateListingLocation(path, split.privateFields);
+    final collection = path.split('/').first;
+    final compliance = splitListingCompliance(collection, split.publicFields);
+    await _writePrivateListingCompliance(path, compliance.privateFields);
+    return compliance.publicFields;
+  }
+
+  Future<void> _writePrivateListingCompliance(String listingPath, Map<String, dynamic> privateFields) async {
+    if (privateFields.isEmpty) return;
+    await setDocument('$listingPath/private/compliance', privateFields);
+  }
+
+  /// Drop leftover public compliance keys after they have been copied to private/compliance.
+  Future<void> _deletePublicComplianceFields(String path, Map original) async {
+    if (!_isPublicListingPath(path)) return;
+    final collection = path.split('/').first;
+    final keys = listingComplianceKeys(collection).where(original.containsKey).toList();
+    if (keys.isEmpty) return;
     final url = '$_firestoreBase/$path';
-    final body = _toFirestoreFields(payload);
-    final queryString = payload.keys.map((k) => 'updateMask.fieldPaths=${k.toString()}').join('&');
+    final queryString = keys.map((k) => 'updateMask.fieldPaths=$k').join('&');
     await _patch(
       '$url?$queryString',
-      body,
+      {'fields': <String, dynamic>{}},
       idToken,
       _refreshToken,
     );
   }
 
-  Future<void> createOrUpdate(String path, Map data) async {
-    final payload = await _splitListingWrite(path, data);
-    if (payload.isEmpty) return;
-    final url = '$_firestoreBase/$path';
-    final body = _toFirestoreFields(payload);
-    await _patch(url, body, idToken, _refreshToken);
+  Future<Map<String, dynamic>?> getListingCompliance(String listingPath) async {
+    try {
+      return await getDocument('$listingPath/private/compliance');
+    } catch (_) {
+      return null;
+    }
   }
 
-  /// Exact address and coordinates never stay on the world-readable listing.
-  Future<Map> _splitListingWrite(String path, Map data) async {
-    if (!_isPublicListingPath(path)) return data;
-    final split = splitListingLocation(data);
-    await _writePrivateListingLocation(path, split.privateFields);
-    return split.publicFields;
+  Future<void> mergeOwnerListingCompliance(Map<String, dynamic> doc, String collection) async {
+    final id = doc['id']?.toString();
+    final hostId = doc['hostId']?.toString();
+    if (id == null || id.isEmpty || hostId == null || hostId != _authUid) return;
+    final compliance = await getListingCompliance('$collection/$id');
+    if (compliance != null) doc.addAll(compliance);
   }
 
   /// Create-only write whose createdAt is the server request time (ratings/reports rules need createdAt == request.time).
@@ -752,6 +786,9 @@ class FirestoreService {
       if (_authUid != null && _isPublicListingPath(path)) {
         final loc = await getDocument('$path/private/location');
         if (loc != null) doc.addAll(loc);
+        final parts = path.split('/');
+        doc['id'] ??= parts[1];
+        await mergeOwnerListingCompliance(doc, parts[0]);
       }
       return doc;
     } on FirebaseException catch (e) {
@@ -786,6 +823,7 @@ class FirestoreService {
           if (id is! String || id.isEmpty) continue;
           final loc = await getDocument('$path/$id/private/location');
           if (loc != null) doc.addAll(loc);
+          await mergeOwnerListingCompliance(doc, path);
         }
       }
       return result;
@@ -905,8 +943,8 @@ class FirestoreService {
     }
   }
 
-  /// Calls an HTTPS-callable Cloud Function over the callable protocol (Firebase ID token + App Check
-  /// token) and returns its `result` map. `FUNCTIONS_BASE_URL` (dart-define) points at an emulator.
+  /// Calls an HTTPS-callable Cloud Function over the callable protocol (Firebase ID token)
+  /// and returns its `result` map. `FUNCTIONS_BASE_URL` (dart-define) points at an emulator.
   /// Throws [CloudFunctionException]; NETWORK / INTERNAL mean the outcome is unknown (safe to repeat,
   /// the server is idempotent per signature).
   Future<Map<String, dynamic>> callCloudFunction(
@@ -920,22 +958,12 @@ class FirestoreService {
         : 'https://us-central1-${currentFirebaseConfig.projectId}.cloudfunctions.net/$name';
 
     Future<http.Response> post(String? token) async {
-      final appCheck = await getAppCheckTokenJs(
-        {
-          'apiKey': currentFirebaseConfig.apiKey,
-          'authDomain': currentFirebaseConfig.authDomain,
-          'projectId': currentFirebaseConfig.projectId,
-          'appId': currentFirebaseConfig.appId,
-        },
-        _appCheckSiteKey,
-      );
       return _client
           .post(
             Uri.parse(url),
             headers: {
               'Content-Type': 'application/json',
               if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
-              if (appCheck != null && appCheck.isNotEmpty) 'X-Firebase-AppCheck': appCheck,
             },
             body: jsonEncode({'data': data}),
           )
@@ -2526,15 +2554,17 @@ class FirestoreService {
     // Post rental document
     final url = '$_firestoreBase/rentals';
     final split = splitListingLocation(rental.toMap());
+    final compliance = splitListingCompliance('rentals', split.publicFields);
     final result = await _post(
       url,
-      _toFirestoreFields(split.publicFields),
+      _toFirestoreFields(compliance.publicFields),
       idToken: idToken,
       onTokenRefresh: _refreshToken,
     );
 
     final docId = _docId(result);
     await _writePrivateListingLocation('rentals/$docId', split.privateFields);
+    await _writePrivateListingCompliance('rentals/$docId', compliance.privateFields);
     await _chargeListingFee('vehicle', 'rentals', docId);
     return docId;
   }
@@ -2566,15 +2596,17 @@ class FirestoreService {
 
     final url = '$_firestoreBase/rentals';
     final split = splitListingLocation(rentalMap);
+    final compliance = splitListingCompliance('rentals', split.publicFields);
     final result = await _post(
       url,
-      _toFirestoreFields(split.publicFields),
+      _toFirestoreFields(compliance.publicFields),
       idToken: idToken,
       onTokenRefresh: _refreshToken,
     );
 
     final docId = _docId(result);
     await _writePrivateListingLocation('rentals/$docId', split.privateFields);
+    await _writePrivateListingCompliance('rentals/$docId', compliance.privateFields);
     await _chargeListingFee('vehicle', 'rentals', docId);
     return docId;
   }
@@ -2954,7 +2986,6 @@ class FirestoreService {
         if (resolvedReqId != null) 'currentRequestId': resolvedReqId,
         'renteeSignatureName': signatureDataUrl,
         'signedAt': now.millisecondsSinceEpoch,
-        'signatureHash': ?signatureHash,
       });
     }
 
@@ -3980,15 +4011,17 @@ class FirestoreService {
     final posted = property.toMap();
     if (area != null) posted.addAll(area);
     final split = splitListingLocation(posted);
+    final compliance = splitListingCompliance('properties', split.publicFields);
     final result = await _post(
       url,
-      _toFirestoreFields(split.publicFields),
+      _toFirestoreFields(compliance.publicFields),
       idToken: idToken,
       onTokenRefresh: _refreshToken,
     );
 
     final docId = _docId(result);
     await _writePrivateListingLocation('properties/$docId', split.privateFields);
+    await _writePrivateListingCompliance('properties/$docId', compliance.privateFields);
     await _chargeListingFee('property', 'properties', docId);
     return docId;
   }
@@ -4521,7 +4554,6 @@ class FirestoreService {
         if (resolvedReqId != null) 'currentRequestId': resolvedReqId,
         'renteeSignatureName': signatureDataUrl,
         'signedAt': now.millisecondsSinceEpoch,
-        'signatureHash': ?signatureHash,
       });
     }
 
@@ -5900,22 +5932,12 @@ class FirestoreService {
         : 'https://us-central1-${currentFirebaseConfig.projectId}.cloudfunctions.net/requestWithdrawal';
 
     Future<http.Response> post(String? token) async {
-      final appCheck = await getAppCheckTokenJs(
-        {
-          'apiKey': currentFirebaseConfig.apiKey,
-          'authDomain': currentFirebaseConfig.authDomain,
-          'projectId': currentFirebaseConfig.projectId,
-          'appId': currentFirebaseConfig.appId,
-        },
-        _appCheckSiteKey,
-      );
       return _client
           .post(
             Uri.parse(url),
             headers: {
               'Content-Type': 'application/json',
               if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
-              if (appCheck != null && appCheck.isNotEmpty) 'X-Firebase-AppCheck': appCheck,
             },
             body: jsonEncode({'data': data}),
           )
@@ -6183,6 +6205,42 @@ class FirebaseStorageService {
     token = SessionStorage.idToken;
     if (token != null && token.isNotEmpty) return token;
     return await _refreshToken();
+  }
+
+  /// Uploads a KYC image to `kyc_private/{uid}/...` and returns the storage path.
+  /// Does not fall back to a public `uploads/{uid}` object.
+  Future<String?> uploadKycImageBytes(List<int> bytes, String filename, {required String slot}) async {
+    if (bytes.isEmpty) {
+      throw const ImageUploadException('The selected file is empty. Please select a valid image.');
+    }
+    if (bytes.length > 10 * 1024 * 1024) {
+      throw const ImageUploadException('The selected file exceeds the 10MB limit. Please upload a smaller image.');
+    }
+    final activeToken = await _getToken();
+    if (activeToken == null || activeToken.isEmpty) {
+      throw const ImageUploadException('Sign in to upload images.');
+    }
+    try {
+      final res = await FirestoreService(activeToken, onTokenRefresh ?? _refreshToken).callCloudFunction(
+        'uploadImageProxy',
+        {
+          'imageBase64': base64Encode(bytes),
+          'name': filename.trim(),
+          'purpose': 'kyc',
+          'slot': slot,
+        },
+        timeout: const Duration(seconds: 45),
+      );
+      final path = res['path'];
+      if (path is String && path.startsWith('kyc_private/')) return path;
+      throw const ImageUploadException('KYC upload did not return a private storage path.');
+    } on CloudFunctionException catch (e) {
+      throw ImageUploadException(e.message);
+    } on ImageUploadException {
+      rethrow;
+    } catch (_) {
+      throw const ImageUploadException('KYC upload failed. Please try again.');
+    }
   }
 
   Future<String?> uploadImageBytes(List<int> bytes, String filename, {int? expiration}) async {

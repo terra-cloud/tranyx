@@ -99,7 +99,7 @@ describe.each([['rental_requests', 'rental_escrows'], ['property_requests', 'pro
 describe('listing dateBlocks stay server-owned', () => {
   it('a host can edit a listing while dateBlocks is unchanged, and cannot create or change the field', async () => {
     const blocks = [{ startAt: 10, endAt: 20, state: 'hold', requestId: 'req_hold', expiresAt: 30 }];
-    const { pickupAddress, pickupLat, pickupLng, ...open } = vehicle('host');
+    const { pickupAddress, pickupLat, pickupLng, plateNumber, ...open } = vehicle('host');
     await seed({ 'users/host': userProfile('host'), 'rentals/r1': { ...open, dateBlocks: blocks } });
     await assertSucceeds(updateDoc(doc(user('host'), 'rentals/r1'), { description: 'Freshly detailed', updatedAt: 2 }));
     const read = (await getDoc(doc(user('host'), 'rentals/r1'))).data();
@@ -113,7 +113,7 @@ describe('listing dateBlocks stay server-owned', () => {
 describe('vehicle evSpecs', () => {
   const good = { batteryKwh: 60.5, rangeKm: 420, connector: 'Type 2 + CCS2', maxAcKw: 11, maxDcKw: 150, motorPowerKw: 150, drivetrain: 'RWD' };
   const openListing = () => {
-    const { pickupAddress, pickupLat, pickupLng, ...open } = vehicle('host');
+    const { pickupAddress, pickupLat, pickupLng, plateNumber, ...open } = vehicle('host');
     return open;
   };
 

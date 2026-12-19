@@ -60,6 +60,14 @@ describe('PRV: users/{id} private fields (Firestore has no field-level read; who
     await seed({ 'kyc_submissions/victim': { uid: 'victim', govtIdUrl: 'https://example.invalid/id.jpg', status: 'pending' } });
     await assertFails(getDoc(doc(user('u2'), 'kyc_submissions/victim')));
   });
+  it('PRV-09b [HIGH] clients cannot read or write server-only kyc_screenings', async () => {
+    await seed({ 'kyc_screenings/victim': { uid: 'victim', idVerification: { status: 'completed', riskLevel: 'low' } } });
+    await assertFails(getDoc(doc(user('victim'), 'kyc_screenings/victim')));
+    await assertFails(getDoc(doc(user('u2'), 'kyc_screenings/victim')));
+    await assertFails(getDoc(doc(adminClaim(), 'kyc_screenings/victim')));
+    await assertFails(setDoc(doc(user('victim'), 'kyc_screenings/victim'), { uid: 'victim', status: 'completed' }));
+    await assertFails(setDoc(doc(adminClaim(), 'kyc_screenings/victim'), { uid: 'victim', status: 'completed' }));
+  });
 });
 
 describe('PRV: public profile projection', () => {
@@ -184,5 +192,77 @@ describe('PRV: listing address is masked for guests', () => {
     const exact = await assertSucceeds(getDoc(doc(user('reader'), 'rentals/r1/private/location')));
     expect(exact.data().pickupAddress).toBe('45 Kalayaan Ave');
     await assertFails(setDoc(doc(user('host'), 'rentals/r2'), vehicle('host')));
+  });
+});
+
+describe('PRV: vehicle compliance and signature hashes stay off public listings', () => {
+  const compliance = {
+    plateNumber: 'NAB 1234',
+    ltoCrNumber: 'CR-1',
+    ltoOrNumber: 'OR-1',
+    insurancePolicyNumber: 'POL-1',
+    driverLicenseNumber: 'N01-23-456789',
+    gpsTrackerId: 'GPS-99',
+    signatureHash: '0xabc',
+  };
+
+  it('PRV-15 [HIGH] a guest can read a rental but not owner compliance fields', async () => {
+    const { pickupAddress, pickupLat, pickupLng, plateNumber, ...open } = vehicle('host');
+    await seed({
+      'users/host': userProfile('host'),
+      'rentals/r1': open,
+      'rentals/r1/private/compliance': compliance,
+    });
+    const snap = await assertSucceeds(getDoc(doc(guest(), 'rentals/r1')));
+    expect(snap.data().plateNumber).toBeUndefined();
+    expect(snap.data().ltoCrNumber).toBeUndefined();
+    expect(snap.data().gpsTrackerId).toBeUndefined();
+    expect(snap.data().signatureHash).toBeUndefined();
+    await assertFails(getDoc(doc(guest(), 'rentals/r1/private/compliance')));
+    await assertFails(getDoc(doc(user('reader'), 'rentals/r1/private/compliance')));
+    const owned = await assertSucceeds(getDoc(doc(user('host'), 'rentals/r1/private/compliance')));
+    expect(owned.data().plateNumber).toBe('NAB 1234');
+    const staff = await assertSucceeds(getDoc(doc(adminClaim(), 'rentals/r1/private/compliance')));
+    expect(staff.data().gpsTrackerId).toBe('GPS-99');
+  });
+
+  it('PRV-16 [HIGH] a host cannot put compliance fields on a public rental create or update', async () => {
+    const { pickupAddress, pickupLat, pickupLng, plateNumber, ...open } = vehicle('host');
+    await seed({ 'users/host': userProfile('host'), 'users/reader': userProfile('reader'), 'rentals/r1': open });
+    await assertFails(setDoc(doc(user('host'), 'rentals/new'), { ...open, plateNumber: 'NAB 1234' }));
+    await assertSucceeds(setDoc(doc(user('host'), 'rentals/ok'), open));
+    await assertSucceeds(setDoc(doc(user('host'), 'rentals/ok/private/compliance'), compliance));
+    await assertFails(setDoc(doc(user('reader'), 'rentals/ok/private/compliance'), compliance));
+    await assertFails(updateDoc(doc(user('host'), 'rentals/r1'), { plateNumber: 'XYZ 1' }));
+    await assertFails(updateDoc(doc(user('host'), 'rentals/r1'), { gpsTrackerId: 'GPS-1' }));
+    await assertFails(updateDoc(doc(adminClaim(), 'rentals/r1'), { ltoCrNumber: 'CR-9' }));
+  });
+
+  it('PRV-17 [HIGH] signatureHash cannot be written onto a public property, and only the owner or staff can read private/compliance', async () => {
+    const { address, location, landmark, lat, lng, latitude, longitude, ...open } = property('host');
+    await seed({
+      'users/host': userProfile('host'),
+      'users/ren': userProfile('ren'),
+      'properties/p1': { ...open, status: 'Awaiting Signature', renteeId: 'ren' },
+      'properties/p1/private/compliance': { signatureHash: '0xprop' },
+    });
+    await assertFails(setDoc(doc(user('host'), 'properties/new'), { ...open, signatureHash: '0xnew' }));
+    await assertFails(updateDoc(doc(user('ren'), 'properties/p1'), {
+      status: 'Booked', renteeSignatureName: 'Ren', signedAt: 2, signatureHash: '0xsigned',
+    }));
+    await assertFails(getDoc(doc(guest(), 'properties/p1/private/compliance')));
+    await assertFails(getDoc(doc(user('ren'), 'properties/p1/private/compliance')));
+    const owned = await assertSucceeds(getDoc(doc(user('host'), 'properties/p1/private/compliance')));
+    expect(owned.data().signatureHash).toBe('0xprop');
+  });
+
+  it('PRV-18 [MEDIUM] applicantUids stays on the public job so applied-job queries keep working', async () => {
+    const clean = job('poster');
+    delete clean.completionCode;
+    await seed({ 'users/poster': userProfile('poster'), 'jobs/j1': clean });
+    const snap = await assertSucceeds(getDoc(doc(guest(), 'jobs/j1')));
+    expect(snap.data().applicantUids).toEqual(['worker']);
+    expect(snap.data().email).toBeUndefined();
+    expect(snap.data().phoneNumber).toBeUndefined();
   });
 });
