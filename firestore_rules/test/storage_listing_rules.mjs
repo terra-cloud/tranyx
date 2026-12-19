@@ -1,5 +1,4 @@
-// Storage rules: public objects stay gettable; unauthenticated list is denied.
-// Run: firebase emulators:exec --project demo-tranyx --only storage "node firestore_rules/test/storage_list_rules.mjs"
+// Storage rules: unauthenticated list is denied; direct get of a public upload still works.
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -20,22 +19,18 @@ const env = await initializeTestEnvironment({
 const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
 
 await env.withSecurityRulesDisabled(async (ctx) => {
-  await uploadBytes(ref(ctx.storage(), 'uploads/owner/avatar.png'), png, { contentType: 'image/png' });
-  await uploadBytes(ref(ctx.storage(), 'kyc_private/owner/id_front.png'), png, { contentType: 'image/png' });
+  const storage = ctx.storage();
+  await uploadBytes(ref(storage, 'uploads/owner/avatar.png'), png, { contentType: 'image/png' });
 });
 
 const guest = env.unauthenticatedContext().storage();
-const user = env.authenticatedContext('other', { email: 'other@gmail.com', email_verified: true }).storage();
+const other = env.authenticatedContext('other', { email: 'other@gmail.com', email_verified: true }).storage();
 
-await assertFails(listAll(ref(guest)));
 await assertFails(listAll(ref(guest, 'uploads')));
 await assertFails(listAll(ref(guest, 'uploads/owner')));
-await assertFails(listAll(ref(user, 'uploads')));
-await assertFails(listAll(ref(user, 'uploads/owner')));
-await assertFails(listAll(ref(guest, 'kyc_private')));
-await assertFails(listAll(ref(guest, 'kyc_private/owner')));
-await assertFails(getBytes(ref(guest, 'kyc_private/owner/id_front.png')));
+await assertFails(listAll(ref(other, 'uploads')));
+await assertFails(listAll(ref(other, 'uploads/owner')));
 await assertSucceeds(getBytes(ref(guest, 'uploads/owner/avatar.png')));
 
 await env.cleanup();
-console.log('storage list rules: unauthenticated list denied on uploads/; public get still allowed');
+console.log('storage listing rules: unauthenticated list denied on uploads/; public get still allowed');

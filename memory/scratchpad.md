@@ -1,11 +1,5 @@
 # Scratchpad — web redesign Batch A
 
-## 2026-12-19 Storage listing lockdown
-- `allow read` is `get` + `list`. Public upload paths and the #198 catch-alls now use `allow get` plus `allow list: if false` so known object URLs still load and unauthenticated `list`/`listAll` cannot enumerate the bucket or `downloadTokens`.
-- Catch-alls must deny `list` too: Storage grants access if any matching rule allows it, so leaving `allow read: if true` on `/{fileName}` or `/{folder}/{rest=**}` would re-open listing of `uploads/`.
-- Write rules are unchanged. `kyc_private/` stays `allow read: if false;`.
-- Check: `firebase emulators:exec --project demo-tranyx --only storage "node firestore_rules/test/storage_list_rules.mjs"`. Guest `list` of bucket root, `uploads/`, and `uploads/{uid}/` fails; guest `get` of `uploads/owner/avatar.png` succeeds.
-
 ## 2026-12-19 KYC pre-screening and private documents
 - Gemini REST helper now accepts inline image parts. Screening uses gemini-3.6-flash and GEMINI_API_KEY. Invalid JSON or HTTP failure stores status failed, recommendedAction manual_review, confidence 0.
 - Results live in kyc_screenings/{uid} with no client match block. kyc_submissions stays owner-writable.
@@ -13,6 +7,13 @@
 - New web KYC files are stored at kyc_private/{uid}/... with no download token. storage.rules deny public read. uploads/{uid} stays public for listing and profile images.
 - Screening reads private objects with the Admin SDK and legacy Firebase Storage URLs only after host/bucket checks.
 - Mobile KYC upload is unchanged in this phase.
+
+## 2026-12-19 Storage listing lockdown
+- `allow read` is `get` plus `list`. Public upload URLs only need `get`.
+- `uploads/{uid}/{allPaths=**}` is now `allow get: if true; allow list: if false`. The catch-all uses the same split so it cannot re-open listing.
+- Direct `get` of `uploads/{uid}/...` stays public. Unauthenticated `list` of `uploads/` and `uploads/{uid}/` is denied.
+- `kyc_private/{uid}` stays `allow read: if false`. Catch-alls must not re-open that prefix.
+- Check: `npx firebase-tools emulators:exec --only storage --project demo-tranyx "node firestore_rules/test/storage_listing_rules.mjs"`.
 
 ## 2026-12-15 Electric vehicles
 - VehicleType.electric is the catalog type. fuelType already had Gasoline/Diesel/Electric/Hybrid. Specs show for type electric or fuelType Electric. Hybrid does not require them.
