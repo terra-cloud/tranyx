@@ -682,33 +682,79 @@ class FirestoreService {
   // ── Utility ────────────────────────────────────────────────
   Future<void> setDocument(String path, Map data) async {
     if (data.isEmpty) return;
+    final original = Map<String, dynamic>.from(data);
     final payload = await _splitListingWrite(path, data);
-    if (payload.isEmpty) return;
+    if (payload.isNotEmpty) {
+      final url = '$_firestoreBase/$path';
+      final body = _toFirestoreFields(payload);
+      final queryString = payload.keys.map((k) => 'updateMask.fieldPaths=${k.toString()}').join('&');
+      await _patch(
+        '$url?$queryString',
+        body,
+        idToken,
+        _refreshToken,
+      );
+    }
+    await _deletePublicComplianceFields(path, original);
+  }
+
+  Future<void> createOrUpdate(String path, Map data) async {
+    final original = Map<String, dynamic>.from(data);
+    final payload = await _splitListingWrite(path, data);
+    if (payload.isNotEmpty) {
+      final url = '$_firestoreBase/$path';
+      final body = _toFirestoreFields(payload);
+      await _patch(url, body, idToken, _refreshToken);
+    }
+    await _deletePublicComplianceFields(path, original);
+  }
+
+  /// Exact address, coordinates, and vehicle compliance never stay on the world-readable listing.
+  Future<Map> _splitListingWrite(String path, Map data) async {
+    if (!_isPublicListingPath(path)) return data;
+    final split = splitListingLocation(data);
+    await _writePrivateListingLocation(path, split.privateFields);
+    final collection = path.split('/').first;
+    final compliance = splitListingCompliance(collection, split.publicFields);
+    await _writePrivateListingCompliance(path, compliance.privateFields);
+    return compliance.publicFields;
+  }
+
+  Future<void> _writePrivateListingCompliance(String listingPath, Map<String, dynamic> privateFields) async {
+    if (privateFields.isEmpty) return;
+    await setDocument('$listingPath/private/compliance', privateFields);
+  }
+
+  /// Drop leftover public compliance keys after they have been copied to private/compliance.
+  Future<void> _deletePublicComplianceFields(String path, Map original) async {
+    if (!_isPublicListingPath(path)) return;
+    final collection = path.split('/').first;
+    final keys = listingComplianceKeys(collection).where(original.containsKey).toList();
+    if (keys.isEmpty) return;
     final url = '$_firestoreBase/$path';
-    final body = _toFirestoreFields(payload);
-    final queryString = payload.keys.map((k) => 'updateMask.fieldPaths=${k.toString()}').join('&');
+    final queryString = keys.map((k) => 'updateMask.fieldPaths=$k').join('&');
     await _patch(
       '$url?$queryString',
-      body,
+      {'fields': <String, dynamic>{}},
       idToken,
       _refreshToken,
     );
   }
 
-  Future<void> createOrUpdate(String path, Map data) async {
-    final payload = await _splitListingWrite(path, data);
-    if (payload.isEmpty) return;
-    final url = '$_firestoreBase/$path';
-    final body = _toFirestoreFields(payload);
-    await _patch(url, body, idToken, _refreshToken);
+  Future<Map<String, dynamic>?> getListingCompliance(String listingPath) async {
+    try {
+      return await getDocument('$listingPath/private/compliance');
+    } catch (_) {
+      return null;
+    }
   }
 
-  /// Exact address and coordinates never stay on the world-readable listing.
-  Future<Map> _splitListingWrite(String path, Map data) async {
-    if (!_isPublicListingPath(path)) return data;
-    final split = splitListingLocation(data);
-    await _writePrivateListingLocation(path, split.privateFields);
-    return split.publicFields;
+  Future<void> mergeOwnerListingCompliance(Map<String, dynamic> doc, String collection) async {
+    final id = doc['id']?.toString();
+    final hostId = doc['hostId']?.toString();
+    if (id == null || id.isEmpty || hostId == null || hostId != _authUid) return;
+    final compliance = await getListingCompliance('$collection/$id');
+    if (compliance != null) doc.addAll(compliance);
   }
 
   /// Create-only write whose createdAt is the server request time (ratings/reports rules need createdAt == request.time).
@@ -752,6 +798,9 @@ class FirestoreService {
       if (_authUid != null && _isPublicListingPath(path)) {
         final loc = await getDocument('$path/private/location');
         if (loc != null) doc.addAll(loc);
+        final parts = path.split('/');
+        doc['id'] ??= parts[1];
+        await mergeOwnerListingCompliance(doc, parts[0]);
       }
       return doc;
     } on FirebaseException catch (e) {
@@ -786,6 +835,7 @@ class FirestoreService {
           if (id is! String || id.isEmpty) continue;
           final loc = await getDocument('$path/$id/private/location');
           if (loc != null) doc.addAll(loc);
+          await mergeOwnerListingCompliance(doc, path);
         }
       }
       return result;
@@ -2526,15 +2576,17 @@ class FirestoreService {
     // Post rental document
     final url = '$_firestoreBase/rentals';
     final split = splitListingLocation(rental.toMap());
+    final compliance = splitListingCompliance('rentals', split.publicFields);
     final result = await _post(
       url,
-      _toFirestoreFields(split.publicFields),
+      _toFirestoreFields(compliance.publicFields),
       idToken: idToken,
       onTokenRefresh: _refreshToken,
     );
 
     final docId = _docId(result);
     await _writePrivateListingLocation('rentals/$docId', split.privateFields);
+    await _writePrivateListingCompliance('rentals/$docId', compliance.privateFields);
     await _chargeListingFee('vehicle', 'rentals', docId);
     return docId;
   }
@@ -2566,15 +2618,17 @@ class FirestoreService {
 
     final url = '$_firestoreBase/rentals';
     final split = splitListingLocation(rentalMap);
+    final compliance = splitListingCompliance('rentals', split.publicFields);
     final result = await _post(
       url,
-      _toFirestoreFields(split.publicFields),
+      _toFirestoreFields(compliance.publicFields),
       idToken: idToken,
       onTokenRefresh: _refreshToken,
     );
 
     final docId = _docId(result);
     await _writePrivateListingLocation('rentals/$docId', split.privateFields);
+    await _writePrivateListingCompliance('rentals/$docId', compliance.privateFields);
     await _chargeListingFee('vehicle', 'rentals', docId);
     return docId;
   }
@@ -2954,7 +3008,6 @@ class FirestoreService {
         if (resolvedReqId != null) 'currentRequestId': resolvedReqId,
         'renteeSignatureName': signatureDataUrl,
         'signedAt': now.millisecondsSinceEpoch,
-        'signatureHash': ?signatureHash,
       });
     }
 
@@ -3980,15 +4033,17 @@ class FirestoreService {
     final posted = property.toMap();
     if (area != null) posted.addAll(area);
     final split = splitListingLocation(posted);
+    final compliance = splitListingCompliance('properties', split.publicFields);
     final result = await _post(
       url,
-      _toFirestoreFields(split.publicFields),
+      _toFirestoreFields(compliance.publicFields),
       idToken: idToken,
       onTokenRefresh: _refreshToken,
     );
 
     final docId = _docId(result);
     await _writePrivateListingLocation('properties/$docId', split.privateFields);
+    await _writePrivateListingCompliance('properties/$docId', compliance.privateFields);
     await _chargeListingFee('property', 'properties', docId);
     return docId;
   }
@@ -4521,7 +4576,6 @@ class FirestoreService {
         if (resolvedReqId != null) 'currentRequestId': resolvedReqId,
         'renteeSignatureName': signatureDataUrl,
         'signedAt': now.millisecondsSinceEpoch,
-        'signatureHash': ?signatureHash,
       });
     }
 

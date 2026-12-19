@@ -84,6 +84,21 @@ class _ManageVehicleModalState extends State<ManageVehicleModalComponent> {
     _loadRequests();
     final r = component.appState.selectedRentalData;
     _gpsInput = r?['gpsTrackerId']?.toString() ?? '';
+    _loadOwnerCompliance();
+  }
+
+  Future<void> _loadOwnerCompliance() async {
+    final r = component.appState.selectedRentalData;
+    final id = r?['id']?.toString();
+    if (r == null || id == null || id.isEmpty) return;
+    await component.appState.firestore.mergeOwnerListingCompliance(r, 'rentals');
+    if (!_stillSelected) return;
+    setState(() {
+      _gpsInput = r['gpsTrackerId']?.toString() ?? _gpsInput;
+    });
+    component.appState.setState(() {
+      if (_stillSelected) component.appState.selectedRentalData = r;
+    });
   }
 
   void _loadRequests() async {
