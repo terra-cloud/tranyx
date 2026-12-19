@@ -21,6 +21,7 @@ const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3
 
 await env.withSecurityRulesDisabled(async (ctx) => {
   await uploadBytes(ref(ctx.storage(), 'uploads/owner/avatar.png'), png, { contentType: 'image/png' });
+  await uploadBytes(ref(ctx.storage(), 'kyc_private/owner/id_front.png'), png, { contentType: 'image/png' });
 });
 
 const guest = env.unauthenticatedContext().storage();
@@ -31,6 +32,9 @@ await assertFails(listAll(ref(guest, 'uploads')));
 await assertFails(listAll(ref(guest, 'uploads/owner')));
 await assertFails(listAll(ref(user, 'uploads')));
 await assertFails(listAll(ref(user, 'uploads/owner')));
+await assertFails(listAll(ref(guest, 'kyc_private')));
+await assertFails(listAll(ref(guest, 'kyc_private/owner')));
+await assertFails(getBytes(ref(guest, 'kyc_private/owner/id_front.png')));
 await assertSucceeds(getBytes(ref(guest, 'uploads/owner/avatar.png')));
 
 await env.cleanup();

@@ -9,6 +9,22 @@ export interface GeminiDeps {
   fetchFn: typeof fetch;
 }
 
+export const GEMINI_MODEL = 'gemini-3.6-flash';
+
+export interface GeminiInlineImage {
+  mimeType: string;
+  data: string;
+}
+
+export interface GeminiGenerateInput {
+  prompt: string;
+  system?: string;
+  images?: GeminiInlineImage[];
+  temperature?: number;
+  maxOutputTokens?: number;
+  json?: boolean;
+}
+
 /** Signed-in web assistant. The Gemini key stays in Secret Manager and is not returned. */
 export async function runGeminiAssist(uid: string | undefined, data: unknown, deps: GeminiDeps): Promise<Record<string, unknown>> {
   if (!uid) throw new HttpsError('unauthenticated', 'Sign in to use the assistant.');
@@ -124,14 +140,24 @@ function fallback(action: string, d: Doc): string | boolean {
   return 'We are looking for a reliable worker for this gig. The candidate should have relevant experience and the tools needed to finish the work.';
 }
 
-async function callGemini(deps: GeminiDeps, prompt: string, system: string, history?: Doc[]): Promise<string> {
-  const contents = (history && history.length ? history : [{ role: 'user', content: prompt }]).map((m) => ({
-    role: m.role === 'user' ? 'user' : 'model',
-    parts: [{ text: str(m.content, 4000) || prompt }],
-  }));
-  const body: Doc = { contents, generationConfig: { temperature: 0.7, topP: 0.95, maxOutputTokens: 1024 } };
-  if (system) body.systemInstruction = { parts: [{ text: system }] };
-  const res = await deps.fetchFn(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent?key=${deps.apiKey}`, {
+/** REST generateContent. Text-only callers keep the previous shape; KYC screening adds inline images. */
+export async function generateGeminiContent(deps: GeminiDeps, input: GeminiGenerateInput): Promise<string> {
+  const parts: Doc[] = [];
+  if (input.prompt) parts.push({ text: input.prompt });
+  for (const image of input.images ?? []) {
+    if (!image.mimeType || !image.data) continue;
+    parts.push({ inlineData: { mimeType: image.mimeType, data: image.data } });
+  }
+  if (!parts.length) throw new Error('gemini-empty');
+  const generationConfig: Doc = {
+    temperature: input.temperature ?? 0.7,
+    topP: 0.95,
+    maxOutputTokens: input.maxOutputTokens ?? 1024,
+  };
+  if (input.json) generationConfig.responseMimeType = 'application/json';
+  const body: Doc = { contents: [{ role: 'user', parts }], generationConfig };
+  if (input.system) body.systemInstruction = { parts: [{ text: input.system }] };
+  const res = await deps.fetchFn(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${deps.apiKey}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -141,8 +167,47 @@ async function callGemini(deps: GeminiDeps, prompt: string, system: string, hist
   const candidates = Array.isArray(json.candidates) ? json.candidates : [];
   const first = asDoc(candidates[0]);
   const content = asDoc(first.content);
-  const parts = Array.isArray(content.parts) ? content.parts : [];
-  const text = str(asDoc(parts[0]).text, 8000);
+  const outParts = Array.isArray(content.parts) ? content.parts : [];
+  const text = str(asDoc(outParts[0]).text, 16000);
   if (!text) throw new Error('gemini-empty');
   return text;
+}
+
+/** Strip optional markdown fences and parse a JSON object. Arrays and non-objects are rejected. */
+export function parseStrictJsonObject(text: string): Doc {
+  const clean = text.trim().replace(/^```[a-z]*\n?/i, '').replace(/```$/i, '').trim();
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(clean);
+  } catch {
+    throw new Error('gemini-json');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('gemini-json');
+  return parsed as Doc;
+}
+
+async function callGemini(deps: GeminiDeps, prompt: string, system: string, history?: Doc[]): Promise<string> {
+  if (history && history.length) {
+    const contents = history.map((m) => ({
+      role: m.role === 'user' ? 'user' : 'model',
+      parts: [{ text: str(m.content, 4000) || prompt }],
+    }));
+    const body: Doc = { contents, generationConfig: { temperature: 0.7, topP: 0.95, maxOutputTokens: 1024 } };
+    if (system) body.systemInstruction = { parts: [{ text: system }] };
+    const res = await deps.fetchFn(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${deps.apiKey}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) throw new Error('gemini-http');
+    const json = await res.json() as Doc;
+    const candidates = Array.isArray(json.candidates) ? json.candidates : [];
+    const first = asDoc(candidates[0]);
+    const content = asDoc(first.content);
+    const parts = Array.isArray(content.parts) ? content.parts : [];
+    const text = str(asDoc(parts[0]).text, 8000);
+    if (!text) throw new Error('gemini-empty');
+    return text;
+  }
+  return generateGeminiContent(deps, { prompt, system, temperature: 0.7, maxOutputTokens: 1024 });
 }

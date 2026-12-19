@@ -2,7 +2,7 @@
 
 | Timestamp (Asia/Manila) | Target | Status | Notes |
 | --- | --- | --- | --- |
-| 2026-12-19 20:25 | Storage bucket listing lockdown | COMMITTED | Public `uploads/{uid}` stays `get`; `list` is denied for everyone. Catch-all public paths keep `get` and deny `list`. Direct download URLs unchanged. No deploy. |
+| 2026-12-19 20:25 | Storage bucket listing lockdown | COMMITTED | Public `uploads/{uid}` stays `get`; `list` is denied for everyone. Catch-all public paths keep `get` and deny `list`. `kyc_private/` stays `read: if false`. Direct download URLs unchanged. No deploy. |
 | 2026-10-23 12:20 | W30 Rentals Vehicles filters + grid; W40 Messages chips | COMMITTED | Type/distance/price/rent-option filters, 3-col grid, Grid/Map, list-vehicle banner; Messages All/Jobs/Rentals chips |
 | 2026-10-23 12:05 | W10 Dashboard Nyxian shell + wallet row; W20 chrome; W22 blob hero | COMMITTED | Auth sidebar 248/80, Find gigs, Tyxbit mini; live wallet/current gig/stats; Jobs Browse labels/filters; details brand-blob when no photos |
 | 2026-10-23 11:45 | W02–W04 + Forgot auth redesign | COMMITTED | AuthBrandShell + animated brand-blob; full-bleed auth |
@@ -39,3 +39,4 @@
 | 2026-12-15 14:45 | Server-side booking approve | COMMITTED | Host approve is a bookingAction and only the listing owner can call it. It books the live hold, refunds overlapping pending requests, and writes the listing dates. Clients cannot move Pending to Approved. A cancel with no escrow still drops the hold. |
 | 2026-12-15 15:00 | Extension and late return blocks | COMMITTED | rentalExtension rejects an extended return that overlaps another block and otherwise moves endAt. A late completion extends endAt to the actual return and flags scheduleConflict without cancelling the next booking. Clients cannot edit request dates.
 | 2026-12-15 18:10 | Electric vehicle type | COMMITTED | VehicleType.electric plus PH EV brands. Specs live in listing.evSpecs. Battery, range, and connector are required in the form when type is electric or fuelType is Electric. Rules check that map on create. Host edits whitelist the key. dateBlocks stays server-only. | |
+| 2026-12-19 | KYC Gemini pre-screen + private storage | IN PROGRESS | screenKycSubmission writes Admin-only kyc_screenings/{uid}. staffKyc fetches verdicts, re-screens, and signs private docs. New web KYC uploads go to kyc_private/{uid}. Legacy uploads/{uid} URLs still screen. Firestore rules unchanged. | |

@@ -6,10 +6,24 @@ service firebase.storage {
       allow list: if false;
       allow write: if request.auth != null && request.auth.uid == uid;
     }
-    match /{allPaths=**} {
+
+    // New KYC documents. Reads are Admin SDK / signed URLs only. Writes go through uploadImageProxy.
+    match /kyc_private/{uid}/{allPaths=**} {
+      allow read: if false;
+      allow write: if false;
+    }
+
+    // Storage grants access if ANY matching rule allows it, so these catch-alls must not
+    // re-open kyc_private, and they must not re-open list on public paths.
+    match /{fileName} {
       allow get: if true;
       allow list: if false;
       allow write: if request.auth != null;
+    }
+    match /{folder}/{rest=**} {
+      allow get: if folder != 'kyc_private';
+      allow list: if false;
+      allow write: if request.auth != null && folder != 'kyc_private';
     }
   }
 }

@@ -1,10 +1,18 @@
 # Scratchpad — web redesign Batch A
 
 ## 2026-12-19 Storage listing lockdown
-- `allow read` is `get` + `list`. Public upload and catch-all paths now use `allow get: if true; allow list: if false;` so known object URLs still load and unauthenticated `list`/`listAll` cannot enumerate the bucket or `downloadTokens`.
-- Catch-all must deny `list` too: Storage grants access if any matching rule allows it, so leaving `allow read: if true` on `/{allPaths=**}` would re-open listing of `uploads/`.
-- Write rules are unchanged. PR #198 adds `kyc_private/` with `allow read: if false;`; this diff does not touch that prefix.
+- `allow read` is `get` + `list`. Public upload paths and the #198 catch-alls now use `allow get` plus `allow list: if false` so known object URLs still load and unauthenticated `list`/`listAll` cannot enumerate the bucket or `downloadTokens`.
+- Catch-alls must deny `list` too: Storage grants access if any matching rule allows it, so leaving `allow read: if true` on `/{fileName}` or `/{folder}/{rest=**}` would re-open listing of `uploads/`.
+- Write rules are unchanged. `kyc_private/` stays `allow read: if false;`.
 - Check: `firebase emulators:exec --project demo-tranyx --only storage "node firestore_rules/test/storage_list_rules.mjs"`. Guest `list` of bucket root, `uploads/`, and `uploads/{uid}/` fails; guest `get` of `uploads/owner/avatar.png` succeeds.
+
+## 2026-12-19 KYC pre-screening and private documents
+- Gemini REST helper now accepts inline image parts. Screening uses gemini-3.6-flash and GEMINI_API_KEY. Invalid JSON or HTTP failure stores status failed, recommendedAction manual_review, confidence 0.
+- Results live in kyc_screenings/{uid} with no client match block. kyc_submissions stays owner-writable.
+- staffKyc actions: getScreening {uid}, getScreenings {uids}, rescreen {uid, section?}, getDocumentUrls {uid}. Admin or staff claims only. App Check follows ENFORCE_APP_CHECK.
+- New web KYC files are stored at kyc_private/{uid}/... with no download token. storage.rules deny public read. uploads/{uid} stays public for listing and profile images.
+- Screening reads private objects with the Admin SDK and legacy Firebase Storage URLs only after host/bucket checks.
+- Mobile KYC upload is unchanged in this phase.
 
 ## 2026-12-15 Electric vehicles
 - VehicleType.electric is the catalog type. fuelType already had Gasoline/Diesel/Electric/Hybrid. Specs show for type electric or fuelType Electric. Hybrid does not require them.
