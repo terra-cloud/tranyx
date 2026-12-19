@@ -1,10 +1,18 @@
 # Scratchpad — web redesign Batch A
 
+## 2026-12-19 KYC pre-screening and private documents
+- Gemini REST helper now accepts inline image parts. Screening uses gemini-3.6-flash and GEMINI_API_KEY. Invalid JSON or HTTP failure stores status failed, recommendedAction manual_review, confidence 0.
+- Results live in kyc_screenings/{uid} with no client match block. kyc_submissions stays owner-writable.
+- staffKyc actions: getScreening {uid}, getScreenings {uids}, rescreen {uid, section?}, getDocumentUrls {uid}. Admin or staff claims only. App Check follows ENFORCE_APP_CHECK.
+- New web KYC files are stored at kyc_private/{uid}/... with no download token. storage.rules deny public read. uploads/{uid} stays public for listing and profile images.
+- Screening reads private objects with the Admin SDK and legacy Firebase Storage URLs only after host/bucket checks.
+- Mobile KYC upload is unchanged in this phase.
+
 ## 2026-12-19 Storage listing lockdown
 - `allow read` is `get` plus `list`. Public upload URLs only need `get`.
 - `uploads/{uid}/{allPaths=**}` is now `allow get: if true; allow list: if false`. The catch-all uses the same split so it cannot re-open listing.
 - Direct `get` of `uploads/{uid}/...` stays public. Unauthenticated `list` of `uploads/` and `uploads/{uid}/` is denied.
-- No private Storage prefix on develop yet. When `kyc_private/` lands, keep `allow read: if false` there and do not let a catch-all re-open it.
+- `kyc_private/{uid}` stays `allow read: if false`. Catch-alls must not re-open that prefix.
 - Check: `npx firebase-tools emulators:exec --only storage --project demo-tranyx "node firestore_rules/test/storage_listing_rules.mjs"`.
 
 ## 2026-12-15 Electric vehicles
