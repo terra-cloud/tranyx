@@ -2231,8 +2231,11 @@ class FirestoreService {
     }
 
     final now = DateTime.now();
-    await createOrUpdate('jobs/$jobId', {
-      ...jobDoc,
+    // Masked patch: jobs update rules allow the assigned Nyxian to change only
+    // status / acknowledgment fields. Spreading the fetched job through
+    // createOrUpdate drops stored nulls and rewrites the whole document, which
+    // Firestore rejects with PERMISSION_DENIED.
+    await setDocument('jobs/$jobId', {
       'status': 'In Progress',
       'acknowledgmentStatus': 'acknowledged',
       'acknowledgedAt': now.millisecondsSinceEpoch,
