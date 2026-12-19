@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 import 'package:jaspr/dom.dart';
@@ -253,6 +254,22 @@ class _EditVehicleModalState extends State<EditVehicleModalComponent> {
         }
       }
     }
+    unawaited(_loadOwnerCompliance());
+  }
+
+  Future<void> _loadOwnerCompliance() async {
+    final id = _rentalId;
+    if (id == null || id.isEmpty) return;
+    final compliance = await component.appState.firestore.getListingCompliance('rentals/$id');
+    if (compliance == null || !mounted) return;
+    setState(() {
+      _plateNumber = compliance['plateNumber']?.toString() ?? _plateNumber;
+      _gpsTrackerId = compliance['gpsTrackerId']?.toString() ?? _gpsTrackerId;
+      _ltoCrNumber = compliance['ltoCrNumber']?.toString() ?? _ltoCrNumber;
+      _ltoOrNumber = compliance['ltoOrNumber']?.toString() ?? _ltoOrNumber;
+      _insurancePolicyNumber = compliance['insurancePolicyNumber']?.toString() ?? _insurancePolicyNumber;
+      _driverLicenseNumber = compliance['driverLicenseNumber']?.toString() ?? _driverLicenseNumber;
+    });
   }
 
   void _submit() async {

@@ -1667,7 +1667,7 @@ class _TransitViewComponentState extends State<TransitViewComponent> {
                 span(
                   classes:
                       'px-2 py-1 rounded-lg text-[10px] font-bold bg-green-500/15 text-green-400 flex items-center gap-1',
-                  attributes: {'title': 'GPS Tracker ID: $gpsTrackerId'},
+                  attributes: {'title': 'GPS tracker registered'},
                   [
                     lIcon('activity', cls: 'w-3 h-3 text-green-400 animate-pulse'),
                     Component.text('GPS Active (Online)'),
@@ -1695,7 +1695,7 @@ class _TransitViewComponentState extends State<TransitViewComponent> {
               span(
                 classes:
                     'px-2 py-1 rounded-lg text-[10px] font-bold bg-green-500/15 text-green-400 flex items-center gap-0.5',
-                attributes: {'title': 'GPS Tracker ID: $gpsTrackerId'},
+                attributes: {'title': 'GPS tracker registered'},
                 [
                   lIcon('map-pin', cls: 'w-2.5 h-2.5'),
                   Component.text('GPS Tracked'),

@@ -33,6 +33,27 @@ class ListingLocationSplit {
   const ListingLocationSplit(this.publicFields, this.privateFields);
 }
 
+/// Owner/staff-only vehicle compliance and contract-signature fields.
+const Set<String> kVehicleComplianceKeys = {
+  'plateNumber',
+  'ltoCrNumber',
+  'ltoOrNumber',
+  'insurancePolicyNumber',
+  'driverLicenseNumber',
+  'gpsTrackerId',
+  'signatureHash',
+};
+
+const Set<String> kPropertyComplianceKeys = {
+  'signatureHash',
+};
+
+Set<String> listingComplianceKeys(String collection) {
+  if (collection == 'rentals') return kVehicleComplianceKeys;
+  if (collection == 'properties') return kPropertyComplianceKeys;
+  return const {};
+}
+
 ListingLocationSplit splitListingLocation(Map data) {
   final publicFields = Map<String, dynamic>.from(data);
   final privateFields = <String, dynamic>{};
@@ -51,6 +72,18 @@ ListingLocationSplit splitListingLocation(Map data) {
     publicFields['cityCode'] = areaKey;
     final provinceCode = psgcProvinceCodeForCity(areaKey);
     if (provinceCode.isNotEmpty) publicFields['provinceCode'] = provinceCode;
+  }
+  return ListingLocationSplit(publicFields, privateFields);
+}
+
+/// Pulls compliance / signature fields off a public listing write.
+ListingLocationSplit splitListingCompliance(String collection, Map data) {
+  final publicFields = Map<String, dynamic>.from(data);
+  final privateFields = <String, dynamic>{};
+  for (final key in listingComplianceKeys(collection)) {
+    if (!publicFields.containsKey(key)) continue;
+    final value = publicFields.remove(key);
+    if (value != null) privateFields[key] = value;
   }
   return ListingLocationSplit(publicFields, privateFields);
 }

@@ -2013,8 +2013,31 @@ class TranyxAppState extends State<TranyxApp> {
         setState(() {
           realtimeRentals = parsed;
         });
+        unawaited(_mergeOwnedRentalCompliance(parsed));
       } catch (e) {
         print('Error parsing realtime rentals: $e');
+      }
+    });
+  }
+
+  Future<void> _mergeOwnedRentalCompliance(List<Map<String, dynamic>> listings) async {
+    final uid = userProfile?.uid;
+    if (uid == null || uid.isEmpty) return;
+    var changed = false;
+    for (final listing in listings) {
+      if (listing['hostId']?.toString() != uid) continue;
+      final before = listing['plateNumber'] ?? listing['gpsTrackerId'] ?? listing['ltoCrNumber'];
+      await firestore.mergeOwnerListingCompliance(listing, 'rentals');
+      final after = listing['plateNumber'] ?? listing['gpsTrackerId'] ?? listing['ltoCrNumber'];
+      if (before != after) changed = true;
+    }
+    if (!changed || !mounted) return;
+    setState(() {
+      realtimeRentals = listings;
+      final selectedId = selectedRentalData?['id']?.toString();
+      if (selectedId != null) {
+        final match = listings.where((r) => r['id']?.toString() == selectedId);
+        if (match.isNotEmpty) selectedRentalData = match.first;
       }
     });
   }
