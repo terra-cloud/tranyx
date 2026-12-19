@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:jaspr/dom.dart';
 import 'package:jaspr/jaspr.dart';
 import 'package:web/web.dart' as web;
@@ -5,6 +7,18 @@ import '../tranyx_app.dart';
 import '../../components/ui_helpers.dart';
 import '../../services/web_interop.dart';
 import '../../services/firebase_service.dart';
+
+String _kycPreviewDataUrl(List<int> bytes, String name) {
+  final lower = name.toLowerCase();
+  final mime = lower.endsWith('.png')
+      ? 'image/png'
+      : lower.endsWith('.webp')
+          ? 'image/webp'
+          : lower.endsWith('.gif')
+              ? 'image/gif'
+              : 'image/jpeg';
+  return 'data:$mime;base64,${base64Encode(bytes)}';
+}
 
 class KycBgModalComponent extends StatefulComponent {
   final TranyxAppState state;
@@ -19,6 +33,7 @@ class _KycBgModalState extends State<KycBgModalComponent> {
   String _clearanceNumber = "";
   String _expiryDate = "";
   String _documentUrl = "";
+  String _documentPreview = "";
 
   bool _isUploadingDocument = false;
   String? _error;
@@ -40,15 +55,16 @@ class _KycBgModalState extends State<KycBgModalComponent> {
 
       final file = files.first;
       final token = SessionStorage.idToken;
-      final url = await ImgBBService(
+      final path = await ImgBBService(
         currentFirebaseConfig,
         idToken: token,
         onTokenRefresh: component.state.handleTokenRefresh,
-      ).uploadImageBytes(file.bytes, file.name);
+      ).uploadKycImageBytes(file.bytes, file.name, slot: 'clearance');
 
-      if (url != null) {
+      if (path != null) {
         setState(() {
-          _documentUrl = url;
+          _documentUrl = path;
+          _documentPreview = _kycPreviewDataUrl(file.bytes, file.name);
         });
       } else {
         setState(() => _error = 'Failed to upload document image. Please try again.');
@@ -221,9 +237,9 @@ class _KycBgModalState extends State<KycBgModalComponent> {
                                 'change': _handleFileSelected,
                               },
                             ),
-                            if (_documentUrl.isNotEmpty)
+                            if (_documentPreview.isNotEmpty)
                               img(
-                                src: _documentUrl,
+                                src: _documentPreview,
                                 classes: 'w-full h-full object-cover',
                                 attributes: {'alt': 'Clearance document preview'},
                               )

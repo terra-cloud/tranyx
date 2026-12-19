@@ -55,7 +55,20 @@ export function parseUploadInput(data: unknown): ParsedUpload {
   return { bytes, base64: raw, name };
 }
 
-export async function uploadImage(deps: UploadDeps, uid: string | undefined, data: unknown): Promise<{ url: string }> {
+const KYC_SLOTS = new Set(['id_front', 'id_back', 'selfie', 'clearance']);
+
+export function isKycUpload(data: unknown): boolean {
+  const d = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
+  return d.purpose === 'kyc' || d.kind === 'kyc';
+}
+
+function kycSlot(data: unknown): string {
+  const d = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
+  const slot = typeof d.slot === 'string' ? d.slot.trim() : '';
+  return KYC_SLOTS.has(slot) ? slot : 'document';
+}
+
+export async function uploadImage(deps: UploadDeps, uid: string | undefined, data: unknown): Promise<{ url: string } | { path: string }> {
   if (!uid) throw new HttpsError('unauthenticated', 'Sign in to upload images.');
   const input = parseUploadInput(data);
 
@@ -76,8 +89,20 @@ export async function uploadImage(deps: UploadDeps, uid: string | undefined, dat
 
   const ext = imageKind === 'jpeg' ? 'jpg' : imageKind;
   const mimeType = `image/${imageKind}`;
-  const token = deps.randomId ? deps.randomId() : randomUUID();
   const hex = randomBytes(4).toString('hex');
+  const kyc = isKycUpload(data);
+
+  if (kyc) {
+    const filePath = `kyc_private/${uid}/${kycSlot(data)}_${deps.now()}_${hex}.${ext}`;
+    try {
+      await deps.bucket.file(filePath).save(input.bytes, { metadata: { contentType: mimeType } });
+    } catch {
+      throw new HttpsError('unavailable', 'Firebase Storage is unavailable. Please try again.');
+    }
+    return { path: filePath };
+  }
+
+  const token = deps.randomId ? deps.randomId() : randomUUID();
   const safeName = input.name ? `${input.name}_${hex}.${ext}` : `${deps.now()}_${hex}.${ext}`;
   const filePath = `uploads/${uid}/${safeName}`;
 
