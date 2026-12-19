@@ -35,7 +35,7 @@ const SOLANA_USDT_MINT = defineString('SOLANA_USDT_MINT', { default: 'Es9vMFrzaC
 const SOLANA_TREASURY_PUBLIC_KEY = defineString('SOLANA_TREASURY_PUBLIC_KEY', { default: '' });
 /** Firebase Storage bucket for uploaded images. Default is tranyx-app.firebasestorage.app */
 const STORAGE_BUCKET = defineString('STORAGE_BUCKET', { default: 'tranyx-app.firebasestorage.app' });
-// App Check is enforced unless explicitly turned off in functions/.env.<projectId>.
+// App Check is off unless ENFORCE_APP_CHECK=true in functions/.env.<projectId>. Default: false.
 // Tokens are project-scoped. tranyx-admin is a separate Firebase project from the workspace
 // projects (tranyx-app production web+mobile, tranyx-dev, tranyx-uat). An App Check or Auth
 // token registered for the admin project is not proof for a selected workspace target.
