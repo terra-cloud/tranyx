@@ -83,9 +83,6 @@ Future<String?> sendUsdtPayment(String fromAddress, String toAddress, double amo
     null;
 Future<String?> signSolanaMessage(String fromAddress, String message) async => null;
 
-/// App Check token for callable requests (null when no site key is configured).
-Future<String?> getAppCheckTokenJs(Map<String, String> config, String siteKey) async => null;
-
 String? readNyxHits(String userKey) => null;
 
 void writeNyxHits(String userKey, String json) {}

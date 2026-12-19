@@ -1,5 +1,11 @@
 # Scratchpad — web redesign Batch A
 
+## 2026-12-19 Web reCAPTCHA Enterprise removal
+- Zeus asked to take reCAPTCHA Enterprise App Check off Tranyx Web so callable transactions work while prod Cloud Functions already have `ENFORCE_APP_CHECK=false`.
+- Removed `firebase-app-check-compat.js`, `window.getAppCheckToken`, `kProdRecaptchaEnterpriseSiteKey`, `getAppCheckTokenJs`, and the `X-Firebase-AppCheck` header on web callables and Nyx Firebase AI Logic.
+- Phone Auth SMS still creates `firebase.auth.RecaptchaVerifier` on `#recaptcha-container`. That path is Firebase Auth, not App Check.
+- Mobile `packages/tranyx_mobile` Play Integrity / App Attest is untouched. Functions `.env.*` still set `ENFORCE_APP_CHECK=false`. The `defineBoolean` default is false.
+
 ## 2026-12-19 KYC pre-screening and private documents
 - Gemini REST helper now accepts inline image parts. Screening uses gemini-3.6-flash and GEMINI_API_KEY. Invalid JSON or HTTP failure stores status failed, recommendedAction manual_review, confidence 0.
 - Results live in kyc_screenings/{uid} with no client match block. kyc_submissions stays owner-writable.

@@ -55,18 +55,6 @@ class FirebaseConfig {
   }
 }
 
-/// Public reCAPTCHA Enterprise site key (Website/Score). Domains: tranyx.app,
-/// uat.tranyx.app, dev.tranyx.app, adminpanel.tranyx.app. Dev and UAT builds
-/// still send no App Check token.
-const String kProdRecaptchaEnterpriseSiteKey = '6LfFzhIuAAAAAJsrrr090GglBeBeWeyYgjo6JOaK';
-
-const String _appCheckSiteKey = String.fromEnvironment('ENV', defaultValue: 'dev') == 'prod'
-    ? kProdRecaptchaEnterpriseSiteKey
-    : '';
-
-/// Site key sent with Firebase AI Logic. Empty outside production.
-String get tranyxAppCheckSiteKey => _appCheckSiteKey;
-
 /// Reads dart-define ENV (dev | uat | prod) and returns the matching Firebase config.
 /// Default: dev
 FirebaseConfig _getEnvironmentConfig() {
@@ -955,8 +943,8 @@ class FirestoreService {
     }
   }
 
-  /// Calls an HTTPS-callable Cloud Function over the callable protocol (Firebase ID token + App Check
-  /// token) and returns its `result` map. `FUNCTIONS_BASE_URL` (dart-define) points at an emulator.
+  /// Calls an HTTPS-callable Cloud Function over the callable protocol (Firebase ID token)
+  /// and returns its `result` map. `FUNCTIONS_BASE_URL` (dart-define) points at an emulator.
   /// Throws [CloudFunctionException]; NETWORK / INTERNAL mean the outcome is unknown (safe to repeat,
   /// the server is idempotent per signature).
   Future<Map<String, dynamic>> callCloudFunction(
@@ -970,22 +958,12 @@ class FirestoreService {
         : 'https://us-central1-${currentFirebaseConfig.projectId}.cloudfunctions.net/$name';
 
     Future<http.Response> post(String? token) async {
-      final appCheck = await getAppCheckTokenJs(
-        {
-          'apiKey': currentFirebaseConfig.apiKey,
-          'authDomain': currentFirebaseConfig.authDomain,
-          'projectId': currentFirebaseConfig.projectId,
-          'appId': currentFirebaseConfig.appId,
-        },
-        _appCheckSiteKey,
-      );
       return _client
           .post(
             Uri.parse(url),
             headers: {
               'Content-Type': 'application/json',
               if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
-              if (appCheck != null && appCheck.isNotEmpty) 'X-Firebase-AppCheck': appCheck,
             },
             body: jsonEncode({'data': data}),
           )
@@ -5954,22 +5932,12 @@ class FirestoreService {
         : 'https://us-central1-${currentFirebaseConfig.projectId}.cloudfunctions.net/requestWithdrawal';
 
     Future<http.Response> post(String? token) async {
-      final appCheck = await getAppCheckTokenJs(
-        {
-          'apiKey': currentFirebaseConfig.apiKey,
-          'authDomain': currentFirebaseConfig.authDomain,
-          'projectId': currentFirebaseConfig.projectId,
-          'appId': currentFirebaseConfig.appId,
-        },
-        _appCheckSiteKey,
-      );
       return _client
           .post(
             Uri.parse(url),
             headers: {
               'Content-Type': 'application/json',
               if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
-              if (appCheck != null && appCheck.isNotEmpty) 'X-Firebase-AppCheck': appCheck,
             },
             body: jsonEncode({'data': data}),
           )

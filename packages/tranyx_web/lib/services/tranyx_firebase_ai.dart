@@ -7,14 +7,14 @@ import 'firebase_service.dart';
 import 'web_interop.dart';
 
 /// Firebase AI Logic (Gemini Developer API through the Firebase project).
-/// Uses the public Firebase web apiKey plus an App Check token. There is no Gemini API key.
+/// Uses the public Firebase web apiKey. There is no Gemini API key.
 class TranyxFirebaseAi {
   static const model = 'gemini-flash-latest';
   /// Shown only after Gemini, the function, or the network call fails. A normal answer is unchanged.
   static const unavailable = 'Nyx AI is under maintenance, check back soon';
   static const _callTimeout = Duration(seconds: 25);
 
-  /// Browser console only. Status and a short API message, never the key or the App Check token.
+  /// Browser console only. Status and a short API message, never the key or a bearer token.
   static void Function(String message) log = _log;
 
   static void _log(String message) {
@@ -60,7 +60,6 @@ class TranyxFirebaseAi {
     String? idToken,
     int? nowMs,
     http.Client? httpClient,
-    Future<String?> Function(Map<String, String> config, String siteKey)? appCheck,
     Duration retryDelay = const Duration(milliseconds: 400),
   }) async {
     final decision = TranyxTopicGuard.classify(message);
@@ -75,7 +74,6 @@ class TranyxFirebaseAi {
     }
 
     final config = currentFirebaseConfig;
-    final readAppCheck = appCheck ?? getAppCheckTokenJs;
     final client = httpClient ?? http.Client();
     final closeClient = httpClient == null;
     try {
@@ -104,7 +102,6 @@ class TranyxFirebaseAi {
         'contents': contents,
         'generationConfig': {'temperature': 0.3, 'maxOutputTokens': 512, 'topP': 0.9},
       });
-      var appCheckToken = await readAppCheck(config.toMap(), tranyxAppCheckSiteKey);
       for (var attempt = 0; attempt < 2; attempt++) {
         try {
           final response = await client
@@ -113,7 +110,6 @@ class TranyxFirebaseAi {
                 headers: {
                   'Content-Type': 'application/json',
                   'x-goog-api-key': config.apiKey,
-                  if (appCheckToken != null && appCheckToken.isNotEmpty) 'X-Firebase-AppCheck': appCheckToken,
                   if (idToken != null && idToken.isNotEmpty) 'Authorization': 'Firebase $idToken',
                 },
                 body: body,
@@ -126,12 +122,8 @@ class TranyxFirebaseAi {
             _writeStamps(userKey, [...TranyxAssistantQuota.prune(stamps, now), now]);
             return clean;
           }
-          final missing = appCheckToken == null || appCheckToken.isEmpty ? ' appCheck=missing' : '';
-          log('${failureLog(response.statusCode, response.body)}$missing');
+          log(failureLog(response.statusCode, response.body));
           if (attempt == 1 || !shouldRetry(response.statusCode)) break;
-          if (response.statusCode == 401) {
-            appCheckToken = await readAppCheck(config.toMap(), tranyxAppCheckSiteKey);
-          }
           if (retryDelay > Duration.zero) await Future<void>.delayed(retryDelay);
         } catch (error) {
           final detail = error.toString().replaceAll(RegExp(r'https?:\/\/\S+'), '[url]');
