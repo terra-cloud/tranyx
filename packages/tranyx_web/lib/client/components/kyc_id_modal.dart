@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:jaspr/dom.dart';
 import 'package:jaspr/jaspr.dart';
 import 'package:web/web.dart' as web;
@@ -5,6 +7,18 @@ import '../tranyx_app.dart';
 import '../../components/ui_helpers.dart';
 import '../../services/web_interop.dart';
 import '../../services/firebase_service.dart';
+
+String _kycPreviewDataUrl(List<int> bytes, String name) {
+  final lower = name.toLowerCase();
+  final mime = lower.endsWith('.png')
+      ? 'image/png'
+      : lower.endsWith('.webp')
+          ? 'image/webp'
+          : lower.endsWith('.gif')
+              ? 'image/gif'
+              : 'image/jpeg';
+  return 'data:$mime;base64,${base64Encode(bytes)}';
+}
 
 class KycIdModalComponent extends StatefulComponent {
   final TranyxAppState state;
@@ -20,6 +34,9 @@ class _KycIdModalState extends State<KycIdModalComponent> {
   String _frontUrl = "";
   String _backUrl = "";
   String _selfieUrl = "";
+  String _frontPreview = "";
+  String _backPreview = "";
+  String _selfiePreview = "";
 
   bool _isUploadingFront = false;
   bool _isUploadingBack = false;
@@ -52,17 +69,28 @@ class _KycIdModalState extends State<KycIdModalComponent> {
 
       final file = files.first;
       final token = SessionStorage.idToken;
-      final url = await ImgBBService(
+      final slotName = slot == 'front' ? 'id_front' : slot == 'back' ? 'id_back' : 'selfie';
+      final path = await ImgBBService(
         currentFirebaseConfig,
         idToken: token,
         onTokenRefresh: component.state.handleTokenRefresh,
-      ).uploadImageBytes(file.bytes, file.name);
+      ).uploadKycImageBytes(file.bytes, file.name, slot: slotName);
 
-      if (url != null) {
+      if (path != null) {
+        final preview = _kycPreviewDataUrl(file.bytes, file.name);
         setState(() {
-          if (slot == 'front') _frontUrl = url;
-          if (slot == 'back') _backUrl = url;
-          if (slot == 'selfie') _selfieUrl = url;
+          if (slot == 'front') {
+            _frontUrl = path;
+            _frontPreview = preview;
+          }
+          if (slot == 'back') {
+            _backUrl = path;
+            _backPreview = preview;
+          }
+          if (slot == 'selfie') {
+            _selfieUrl = path;
+            _selfiePreview = preview;
+          }
         });
       } else {
         setState(() => _error = 'Failed to upload image. Please try again.');
@@ -251,7 +279,7 @@ class _KycIdModalState extends State<KycIdModalComponent> {
                       [
                         _uploadBox(
                           labelText: 'Front of ID Card',
-                          currentUrl: _frontUrl,
+                          currentUrl: _frontPreview,
                           slot: 'front',
                           isUploading: _isUploadingFront,
                           isDark: isDark,
@@ -259,7 +287,7 @@ class _KycIdModalState extends State<KycIdModalComponent> {
                         if (needsBack)
                           _uploadBox(
                             labelText: 'Back of ID Card',
-                            currentUrl: _backUrl,
+                            currentUrl: _backPreview,
                             slot: 'back',
                             isUploading: _isUploadingBack,
                             isDark: isDark,
@@ -293,7 +321,7 @@ class _KycIdModalState extends State<KycIdModalComponent> {
                     ),
                     _uploadBox(
                       labelText: 'Selfie holding your ID card',
-                      currentUrl: _selfieUrl,
+                      currentUrl: _selfiePreview,
                       slot: 'selfie',
                       isUploading: _isUploadingSelfie,
                       isDark: isDark,

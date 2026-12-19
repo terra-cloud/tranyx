@@ -6185,6 +6185,42 @@ class FirebaseStorageService {
     return await _refreshToken();
   }
 
+  /// Uploads a KYC image to `kyc_private/{uid}/...` and returns the storage path.
+  /// Does not fall back to a public `uploads/{uid}` object.
+  Future<String?> uploadKycImageBytes(List<int> bytes, String filename, {required String slot}) async {
+    if (bytes.isEmpty) {
+      throw const ImageUploadException('The selected file is empty. Please select a valid image.');
+    }
+    if (bytes.length > 10 * 1024 * 1024) {
+      throw const ImageUploadException('The selected file exceeds the 10MB limit. Please upload a smaller image.');
+    }
+    final activeToken = await _getToken();
+    if (activeToken == null || activeToken.isEmpty) {
+      throw const ImageUploadException('Sign in to upload images.');
+    }
+    try {
+      final res = await FirestoreService(activeToken, onTokenRefresh ?? _refreshToken).callCloudFunction(
+        'uploadImageProxy',
+        {
+          'imageBase64': base64Encode(bytes),
+          'name': filename.trim(),
+          'purpose': 'kyc',
+          'slot': slot,
+        },
+        timeout: const Duration(seconds: 45),
+      );
+      final path = res['path'];
+      if (path is String && path.startsWith('kyc_private/')) return path;
+      throw const ImageUploadException('KYC upload did not return a private storage path.');
+    } on CloudFunctionException catch (e) {
+      throw ImageUploadException(e.message);
+    } on ImageUploadException {
+      rethrow;
+    } catch (_) {
+      throw const ImageUploadException('KYC upload failed. Please try again.');
+    }
+  }
+
   Future<String?> uploadImageBytes(List<int> bytes, String filename, {int? expiration}) async {
     // 1. Client-side input validation
     if (bytes.isEmpty) {
