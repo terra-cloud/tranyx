@@ -60,6 +60,14 @@ describe('PRV: users/{id} private fields (Firestore has no field-level read; who
     await seed({ 'kyc_submissions/victim': { uid: 'victim', govtIdUrl: 'https://example.invalid/id.jpg', status: 'pending' } });
     await assertFails(getDoc(doc(user('u2'), 'kyc_submissions/victim')));
   });
+  it('PRV-09b [HIGH] clients cannot read or write server-only kyc_screenings', async () => {
+    await seed({ 'kyc_screenings/victim': { uid: 'victim', idVerification: { status: 'completed', riskLevel: 'low' } } });
+    await assertFails(getDoc(doc(user('victim'), 'kyc_screenings/victim')));
+    await assertFails(getDoc(doc(user('u2'), 'kyc_screenings/victim')));
+    await assertFails(getDoc(doc(adminClaim(), 'kyc_screenings/victim')));
+    await assertFails(setDoc(doc(user('victim'), 'kyc_screenings/victim'), { uid: 'victim', status: 'completed' }));
+    await assertFails(setDoc(doc(adminClaim(), 'kyc_screenings/victim'), { uid: 'victim', status: 'completed' }));
+  });
 });
 
 describe('PRV: public profile projection', () => {
