@@ -49,3 +49,22 @@
         'trackingLat', 'trackingLng'
       ]);
     }
+
+    // Vehicle compliance and contract-signature fields. Guests and strangers may
+    // read the public rental, never these values. They live in
+    // rentals/{id}/private/compliance, readable by the listing owner or staff.
+    function hasVehicleComplianceFields(data) {
+      return data.keys().hasAny([
+        'plateNumber', 'ltoCrNumber', 'ltoOrNumber', 'insurancePolicyNumber',
+        'driverLicenseNumber', 'gpsTrackerId', 'signatureHash'
+      ]);
+    }
+    function listingUpdateTouchesVehicleCompliance() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasAny([
+        'plateNumber', 'ltoCrNumber', 'ltoOrNumber', 'insurancePolicyNumber',
+        'driverLicenseNumber', 'gpsTrackerId', 'signatureHash'
+      ]);
+    }
+    function listingUpdateTouchesPropertySignature() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasAny(['signatureHash']);
+    }
