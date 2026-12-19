@@ -1,5 +1,13 @@
 # Scratchpad — web redesign Batch A
 
+## 2026-12-19 KYC pre-screening and private documents
+- Gemini REST helper now accepts inline image parts. Screening uses gemini-3.6-flash and GEMINI_API_KEY. Invalid JSON or HTTP failure stores status failed, recommendedAction manual_review, confidence 0.
+- Results live in kyc_screenings/{uid} with no client match block. kyc_submissions stays owner-writable.
+- staffKyc actions: getScreening {uid}, getScreenings {uids}, rescreen {uid, section?}, getDocumentUrls {uid}. Admin or staff claims only. App Check follows ENFORCE_APP_CHECK.
+- New web KYC files are stored at kyc_private/{uid}/... with no download token. storage.rules deny public read. uploads/{uid} stays public for listing and profile images.
+- Screening reads private objects with the Admin SDK and legacy Firebase Storage URLs only after host/bucket checks.
+- Mobile KYC upload is unchanged in this phase.
+
 ## 2026-12-15 Electric vehicles
 - VehicleType.electric is the catalog type. fuelType already had Gasoline/Diesel/Electric/Hybrid. Specs show for type electric or fuelType Electric. Hybrid does not require them.
 - Brands and models are under VehicleType.electric in VehicleSpecDatabase. BYD, Tesla, MG, Nissan Leaf, Hyundai, Kia, BMW, Mercedes-Benz, Volvo, Porsche, VinFast, GAC Aion, Geely, Chery, Omoda, Jaecoo, Zeekr, Wuling, Ora, Changan, Xpeng.
