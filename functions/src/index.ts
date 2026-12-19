@@ -3,6 +3,7 @@ import { getFirestore } from 'firebase-admin/firestore';
 import { getAuth } from 'firebase-admin/auth';
 import { getStorage } from 'firebase-admin/storage';
 import { onCall, HttpsError } from 'firebase-functions/https';
+import { onDocumentWritten } from 'firebase-functions/v2/firestore';
 import { onSchedule } from 'firebase-functions/scheduler';
 import * as logger from 'firebase-functions/logger';
 import { defineBoolean, defineSecret, defineString } from 'firebase-functions/params';
@@ -15,6 +16,7 @@ import { expireStaleP2p } from './p2p_expire';
 import { issueNonce, walletLink, walletSignIn, walletStatus, type WalletAuthDeps } from './wallet_auth';
 import { uploadImage } from './image_upload';
 import { runGeminiAssist } from './gemini';
+import { onKycSubmissionWritten, staffKyc as runStaffKyc, type ScreeningDeps } from './kyc_screening';
 import { subscribeWithBalance as runSubscribe } from './subscribe';
 import { bookingAction as runBookingAction, bookingPartyStatus as runBookingPartyStatus, bookingRequest as runBookingRequest, listingFee as runListingFee, rentalExtension as runRentalExtension } from './booking';
 import { submitRentalRating as runSubmitRentalRating } from './ratings';
@@ -214,15 +216,28 @@ export const geminiAssist = onCall(
   },
 );
 
-/** Signed-in users upload a base64 image; stored in Firebase Storage and returns { url }. */
+function storageBucket() {
+  const bucketName = STORAGE_BUCKET.value() || undefined;
+  return bucketName ? getStorage().bucket(bucketName) : getStorage().bucket();
+}
+
+function screeningDeps(): ScreeningDeps {
+  return {
+    db: getFirestore(),
+    bucket: storageBucket(),
+    gemini: { apiKey: GEMINI_API_KEY.value(), fetchFn: fetch },
+    now: () => Date.now(),
+    fetchFn: fetch,
+  };
+}
+
+/** Signed-in users upload a base64 image. Public listings return { url }; KYC returns { path }. */
 export const uploadImageProxy = onCall(
   { enforceAppCheck: false, timeoutSeconds: 40, maxInstances: 10, memory: '512MiB' },
   async (req) => {
     try {
-      const bucketName = STORAGE_BUCKET.value() || undefined;
-      const bucket = bucketName ? getStorage().bucket(bucketName) : getStorage().bucket();
       return await uploadImage(
-        { db: getFirestore(), bucket, now: () => Date.now() },
+        { db: getFirestore(), bucket: storageBucket(), now: () => Date.now() },
         req.auth?.uid,
         req.data,
       );
@@ -230,6 +245,42 @@ export const uploadImageProxy = onCall(
       if (e instanceof HttpsError) throw e;
       logger.error('uploadImageProxy failed', { detail: (e instanceof Error ? e.message : String(e)).replace(/https?:\/\/\S+/gi, '[url]').slice(0, 200) });
       throw new HttpsError('internal', 'The image could not be uploaded.');
+    }
+  },
+);
+
+/** Pre-screen a KYC submission when the owner writes kyc_submissions/{uid}. Results go to kyc_screenings. */
+export const screenKycSubmission = onDocumentWritten(
+  { document: 'kyc_submissions/{uid}', secrets: [GEMINI_API_KEY], timeoutSeconds: 120, maxInstances: 5, memory: '512MiB' },
+  async (event) => {
+    const uid = event.params.uid;
+    const after = event.data?.after?.exists ? event.data.after.data() as Record<string, unknown> : undefined;
+    try {
+      await onKycSubmissionWritten(screeningDeps(), uid, after);
+    } catch (e) {
+      logger.error('screenKycSubmission failed', { detail: (e instanceof Error ? e.message : String(e)).replace(/https?:\/\/\S+/gi, '[url]').slice(0, 200) });
+    }
+  },
+);
+
+/**
+ * Staff KYC desk: getScreening | getScreenings | rescreen | getDocumentUrls.
+ * Reads kyc_screenings and signs private KYC objects. App Check follows ENFORCE_APP_CHECK.
+ */
+export const staffKyc = onCall(
+  { enforceAppCheck: ENFORCE_APP_CHECK, secrets: [GEMINI_API_KEY], timeoutSeconds: 120, maxInstances: 10, memory: '512MiB' },
+  async (req) => {
+    try {
+      return await runStaffKyc(
+        screeningDeps(),
+        req.auth?.uid,
+        req.auth?.token as Record<string, unknown> | undefined,
+        req.data,
+      );
+    } catch (e) {
+      if (e instanceof HttpsError) throw e;
+      logger.error('staffKyc failed', { detail: (e instanceof Error ? e.message : String(e)).replace(/https?:\/\/\S+/gi, '[url]').slice(0, 200) });
+      throw new HttpsError('internal', 'The KYC request could not be processed.');
     }
   },
 );
