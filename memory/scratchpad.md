@@ -1,5 +1,11 @@
 # Scratchpad — web redesign Batch A
 
+## 2026-12-20 Applicants Generate Payment Code
+- QA on tranyx.app: employer Generate Payment Code in the Applicants panel did not show the 6-digit code. Job Progress did. Job `jb872059a698da40749c80ad0a533af3b4`.
+- Root cause: `_ReviewApplicants` called `generateCompletionCode()`, which stores the callable `code` on `generatedCompletionCode`, but only `_JobDetails._buildDetailsContent` rendered the Payment Code overlay. The Applicants tree never mounted it.
+- Fix: extract `_generatedPaymentCodeOverlay` in `jobs_view.dart` and render it from both Job Progress and `_ReviewApplicants`. Still uses `jobAction generateCode`. No client read of `job_secrets`. Rules unchanged. Mobile unchanged.
+- Check: `packages/tranyx_web/test/job_acknowledgment_patch_test.dart` asserts the Applicants class mounts the overlay and that generate still reads `res['code']`.
+
 ## 2026-12-20 Phase 2 operational risk engine
 - `evaluateJobAuthenticity` now returns a structured listing verdict. Gemini failure is `status: unavailable` and `recommendedAction: manual_review`. The canned `9/10` fallback is gone.
 - Job create screens the gig after `jobAction` commits. Vehicle and property listings are still client-created, so the existing 5-minute `reconcileWithdrawals` sweep screens recent rentals and properties. No new Firestore trigger.
