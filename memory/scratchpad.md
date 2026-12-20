@@ -1,5 +1,13 @@
 # Scratchpad — web redesign Batch A
 
+## 2026-12-20 Job rating 403
+- After a completed gig, web `handleConfirmRating` in `packages/tranyx_web/lib/client/tranyx_app.dart` creates `ratings/{jobId}_{uid}` and then called `createOrUpdate('jobs/$jobId', { employerRated|nyxianRated: true })`.
+- `createOrUpdate` PATCHes with no updateMask. Firestore REST treats that as a full document replace, so the job would become only that one boolean. Jobs update rules allow the employer to change only `employerRated` (1c) and the assigned Nyxian to change only `status` / `receiptUrl` / `nyxianRated` / acknowledgment fields. Deleting the other keys is PERMISSION_DENIED. That matches the production 403 on `PATCH jobs/jb872059…` for both PD-WXS2-VZ and PD-UL6Y-VC.
+- The ratings create itself is create-only and was not the 403 path. A failed job patch left `employerRated` / `nyxianRated` false, so the Rate button stayed up. A retry then hits create-only `ratings` because the first create already succeeded.
+- Same class of bug as the Nyxian ACKNOWLEDGE 403 (PR #205): the web client wrote a job document without a tight updateMask. Ratings had already been narrowed to the flag in `b52a25c`, but still used unmasked `createOrUpdate`.
+- Fix: masked `setDocument` of the one rated flag. Rules were not loosened. Mobile `submitJobRating` already `batch.update`s only that flag.
+- Check: `dart test test/job_acknowledgment_patch_test.dart` from `packages/tranyx_web`. Rules: `P1-JOB-1c*` in `firestore_rules/test/vitest/phase1.spec.mjs`.
+
 ## 2026-12-20 Phase 2 operational risk engine
 - `evaluateJobAuthenticity` now returns a structured listing verdict. Gemini failure is `status: unavailable` and `recommendedAction: manual_review`. The canned `9/10` fallback is gone.
 - Job create screens the gig after `jobAction` commits. Vehicle and property listings are still client-created, so the existing 5-minute `reconcileWithdrawals` sweep screens recent rentals and properties. No new Firestore trigger.
