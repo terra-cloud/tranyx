@@ -6802,9 +6802,11 @@ class TranyxAppState extends State<TranyxApp> {
     setState(() => isUpdatingJobStatus = true);
     try {
       final svc = FirestoreService(token, _handleTokenRefresh);
-      final jobDoc = await svc.getDocument('jobs/$jobId');
-
-      if (jobDoc == null) {
+      // Use the already-loaded posting. getDocument() also reads jobs/{id}/private/location,
+      // and a 403 on that private doc used to abort Delete & Refund before jobAction ran.
+      final jobDoc = selectedJobData;
+      final selectedId = (jobDoc?['id'] as String?) ?? jobId;
+      if (jobDoc == null || selectedId != jobId) {
         throw 'Job posting not found';
       }
 
