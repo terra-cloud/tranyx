@@ -2913,83 +2913,9 @@ class _JobDetails extends StatelessComponent {
           ),
         ]),
 
-      // Display Generated Code
+      // Display Generated Code (same overlay the Applicants panel uses)
       if (s.generatedCompletionCode != null)
-        div(classes: 'rw-overlay fixed inset-0 z-[350] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm', [
-          div(
-            classes:
-                'rw-wizard w-full max-w-md p-8 rounded-[2.5rem] ${isDark ? "bg-zinc-900 border border-zinc-800" : "bg-white"} shadow-2xl animate-fade-up flex flex-col items-center gap-6',
-            [
-              div(classes: 'text-center', [
-                h3(classes: 'text-2xl font-black mb-2', [Component.text('Payment Code')]),
-                p(classes: 'text-sm text-zinc-500', [
-                  Component.text('Ask the other party to enter this code on their device.'),
-                ]),
-              ]),
-
-              // QR Code
-              Builder(
-                builder: (context) {
-                  final qrUrl =
-                      '${getUrlOrigin()}/?action=verify_qr&jobId=${s.selectedJobData?['id']}&code=${s.generatedCompletionCode}';
-                  final encodedQrUrl = Uri.encodeComponent(qrUrl);
-                  return div(classes: 'p-4 bg-white rounded-3xl shadow-inner', [
-                    img(
-                      src: 'https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=$encodedQrUrl',
-                      classes: 'w-48 h-48',
-                    ),
-                  ]);
-                },
-              ),
-
-              div(classes: 'text-center flex flex-col items-center gap-3', [
-                div([
-                  p(classes: 'text-[10px] font-black uppercase tracking-widest text-zinc-500 mb-1', [
-                    Component.text('Manual Code'),
-                  ]),
-                  p(classes: 'text-4xl font-black tracking-[0.5em] text-indigo-500 pl-4', [
-                    Component.text(s.generatedCompletionCode!),
-                  ]),
-                ]),
-                div(classes: 'flex gap-3 mt-1', [
-                  button(
-                    classes:
-                        'px-4 py-2.5 rounded-xl text-xs font-bold border border-indigo-500/30 text-indigo-400 bg-indigo-500/5 hover:bg-indigo-500/10 transition-all flex items-center gap-1.5 cursor-pointer',
-                    events: {
-                      'click': (_) {
-                        final code = s.generatedCompletionCode!;
-                        web.window.navigator.clipboard.writeText(code);
-                        s.showAppToast('Code Copied', 'Verification code $code copied.');
-                      },
-                    },
-                    [
-                      lIcon('copy', cls: 'w-3.5 h-3.5'),
-                      Component.text('Copy Code'),
-                    ],
-                  ),
-                  button(
-                    classes:
-                        'px-4 py-2.5 rounded-xl text-xs font-bold border border-green-500/30 text-green-400 bg-green-500/5 hover:bg-green-500/10 transition-all flex items-center gap-1.5 cursor-pointer',
-                    events: {
-                      'click': (_) => s.sendCompletionCodeToWorker(),
-                    },
-                    [
-                      lIcon('send', cls: 'w-3.5 h-3.5'),
-                      Component.text(isNyxian ? 'Send to Employer' : 'Send to Worker'),
-                    ],
-                  ),
-                ]),
-              ]),
-
-              button(
-                classes:
-                    'w-full py-4 rounded-2xl font-bold ${isDark ? "bg-zinc-800 text-zinc-200" : "bg-zinc-100 text-zinc-700"} transition-colors',
-                events: {'click': (_) => s.setState(() => s.generatedCompletionCode = null)},
-                [Component.text('Close')],
-              ),
-            ],
-          ),
-        ]),
+        _generatedPaymentCodeOverlay(s: s, isDark: isDark, isNyxian: isNyxian),
     ];
   }
 
@@ -4512,8 +4438,97 @@ class _ReviewApplicants extends StatelessComponent {
             ]),
           ]),
       ],
+      // Job Progress already mounts this overlay. Applicants must too: generateCompletionCode
+      // stores the callable `code` on state, and this panel is what the employer is looking at.
+      if (s.generatedCompletionCode != null)
+        _generatedPaymentCodeOverlay(s: s, isDark: isDark, isNyxian: false),
     ]);
   }
+}
+
+/// Payment QR / 6-digit release code from `jobAction generateCode`. The value lives on
+/// [TranyxAppState.generatedCompletionCode] after the callable returns; it is never read from
+/// `job_secrets` or the public job doc.
+Component _generatedPaymentCodeOverlay({
+  required TranyxAppState s,
+  required bool isDark,
+  required bool isNyxian,
+}) {
+  return div(classes: 'rw-overlay fixed inset-0 z-[350] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm', [
+    div(
+      classes:
+          'rw-wizard w-full max-w-md p-8 rounded-[2.5rem] ${isDark ? "bg-zinc-900 border border-zinc-800" : "bg-white"} shadow-2xl animate-fade-up flex flex-col items-center gap-6',
+      [
+        div(classes: 'text-center', [
+          h3(classes: 'text-2xl font-black mb-2', [Component.text('Payment Code')]),
+          p(classes: 'text-sm text-zinc-500', [
+            Component.text('Ask the other party to enter this code on their device.'),
+          ]),
+        ]),
+
+        // QR Code
+        Builder(
+          builder: (context) {
+            final qrUrl =
+                '${getUrlOrigin()}/?action=verify_qr&jobId=${s.selectedJobData?['id']}&code=${s.generatedCompletionCode}';
+            final encodedQrUrl = Uri.encodeComponent(qrUrl);
+            return div(classes: 'p-4 bg-white rounded-3xl shadow-inner', [
+              img(
+                src: 'https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=$encodedQrUrl',
+                classes: 'w-48 h-48',
+              ),
+            ]);
+          },
+        ),
+
+        div(classes: 'text-center flex flex-col items-center gap-3', [
+          div([
+            p(classes: 'text-[10px] font-black uppercase tracking-widest text-zinc-500 mb-1', [
+              Component.text('Manual Code'),
+            ]),
+            p(classes: 'text-4xl font-black tracking-[0.5em] text-indigo-500 pl-4', [
+              Component.text(s.generatedCompletionCode!),
+            ]),
+          ]),
+          div(classes: 'flex gap-3 mt-1', [
+            button(
+              classes:
+                  'px-4 py-2.5 rounded-xl text-xs font-bold border border-indigo-500/30 text-indigo-400 bg-indigo-500/5 hover:bg-indigo-500/10 transition-all flex items-center gap-1.5 cursor-pointer',
+              events: {
+                'click': (_) {
+                  final code = s.generatedCompletionCode!;
+                  web.window.navigator.clipboard.writeText(code);
+                  s.showAppToast('Code Copied', 'Verification code $code copied.');
+                },
+              },
+              [
+                lIcon('copy', cls: 'w-3.5 h-3.5'),
+                Component.text('Copy Code'),
+              ],
+            ),
+            button(
+              classes:
+                  'px-4 py-2.5 rounded-xl text-xs font-bold border border-green-500/30 text-green-400 bg-green-500/5 hover:bg-green-500/10 transition-all flex items-center gap-1.5 cursor-pointer',
+              events: {
+                'click': (_) => s.sendCompletionCodeToWorker(),
+              },
+              [
+                lIcon('send', cls: 'w-3.5 h-3.5'),
+                Component.text(isNyxian ? 'Send to Employer' : 'Send to Worker'),
+              ],
+            ),
+          ]),
+        ]),
+
+        button(
+          classes:
+              'w-full py-4 rounded-2xl font-bold ${isDark ? "bg-zinc-800 text-zinc-200" : "bg-zinc-100 text-zinc-700"} transition-colors',
+          events: {'click': (_) => s.setState(() => s.generatedCompletionCode = null)},
+          [Component.text('Close')],
+        ),
+      ],
+    ),
+  ]);
 }
 
 // ── Success ───────────────────────────────────────────────────
