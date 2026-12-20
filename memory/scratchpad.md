@@ -1,5 +1,12 @@
 # Scratchpad — web redesign Batch A
 
+## 2026-12-20 Stale rental toast on Jobs
+- QA on tranyx.app: after EV Rentals, Jobs screens showed a leftover toast such as `BYD: Arrived at Return Location`.
+- Root cause: `_startListeningNotifications` in `packages/tranyx_web/lib/client/tranyx_app.dart` treated every unread doc missing from the in-memory unread list as new. The first snapshot starts from `notifications = []`, so the latest unread rental status toasted even when it was already delivered. The JS listener also waits on `onAuthStateChanged`, so that first snapshot can land after the user has opened Jobs. Comparing only against the current unread list also replayed a toast if that list was cleared.
+- Fix: `shouldToastNotification` in `job_selection_guards.dart`. Seen ids never toast again. The first snapshot only toasts docs created at or after listen start (5s skew). Later snapshots toast unseen ids. Logout/wallet sign-out clears the seen set. Bell dropdown still lists unread items.
+- Legitimate new rental status notifications still toast when they arrive. Rules, mobile, and production data were not changed.
+- Check: `dart test test/job_selection_guards_test.dart` from `packages/tranyx_web`.
+
 ## 2026-12-20 Phase 2 operational risk engine
 - `evaluateJobAuthenticity` now returns a structured listing verdict. Gemini failure is `status: unavailable` and `recommendedAction: manual_review`. The canned `9/10` fallback is gone.
 - Job create screens the gig after `jobAction` commits. Vehicle and property listings are still client-created, so the existing 5-minute `reconcileWithdrawals` sweep screens recent rentals and properties. No new Firestore trigger.

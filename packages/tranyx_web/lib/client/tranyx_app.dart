@@ -642,6 +642,17 @@ class TranyxAppState extends State<TranyxApp> {
   List<Map<String, dynamic>> notifications = [];
   bool showNotificationsDropdown = false;
   Map<String, dynamic>? latestToastNotification;
+  final Set<String> _seenNotificationIds = <String>{};
+  bool _notificationListenerPrimed = false;
+  int _notificationListenStartedAtMs = 0;
+
+  void _resetNotificationSession() {
+    notifications = [];
+    latestToastNotification = null;
+    _seenNotificationIds.clear();
+    _notificationListenerPrimed = false;
+    _notificationListenStartedAtMs = 0;
+  }
 
   // ── Chat ─────────────────────────────────────────────────────
   bool showChat = false;
@@ -1794,11 +1805,14 @@ class TranyxAppState extends State<TranyxApp> {
       'messagingSenderId': currentFirebaseConfig.messagingSenderId,
       'appId': currentFirebaseConfig.appId,
     });
+    _notificationListenStartedAtMs = DateTime.now().millisecondsSinceEpoch;
+    _notificationListenerPrimed = false;
     listenToNotificationsJs(uid, (String jsonString) {
       try {
         final List<dynamic> rawList = jsonDecode(jsonString);
         final parsed = rawList.map((e) => Map<String, dynamic>.from(e as Map)).toList();
-        parsed.sort((notifA, notifB) => (notifB['createdAt'] as num? ?? 0).compareTo(notifA['createdAt'] as num? ?? 0));
+        parsed.sort((notifA, notifB) =>
+            notificationCreatedAtMs(notifB['createdAt']).compareTo(notificationCreatedAtMs(notifA['createdAt'])));
 
         setState(() {
           // Filter out read notifications locally
@@ -1817,10 +1831,23 @@ class TranyxAppState extends State<TranyxApp> {
             }
           }
 
-          // Identify if there are new notifications that we didn't have before
-          final newNotifs = finalUnreadNotifs
-              .where((n) => !notifications.any((existing) => existing['id'] == n['id']))
-              .toList();
+          // Toast only notifications this session has not already seen.
+          // The first snapshot is a baseline: leftover unread rental statuses
+          // must not replay when the user later opens Jobs.
+          final newNotifs = finalUnreadNotifs.where((n) {
+            return shouldToastNotification(
+              id: n['id']?.toString(),
+              seenIds: _seenNotificationIds,
+              listenerPrimed: _notificationListenerPrimed,
+              createdAtMs: notificationCreatedAtMs(n['createdAt']),
+              listenStartedAtMs: _notificationListenStartedAtMs,
+            );
+          }).toList();
+          for (final notif in parsed) {
+            final id = notif['id']?.toString();
+            if (id != null && id.isNotEmpty) _seenNotificationIds.add(id);
+          }
+          _notificationListenerPrimed = true;
           if (newNotifs.isNotEmpty) {
             final latest = newNotifs.first;
             latestToastNotification = latest;
@@ -2946,7 +2973,7 @@ class TranyxAppState extends State<TranyxApp> {
       sessionPostedJobs = [];
       availableJobs = [];
       authError = null;
-      notifications = [];
+      _resetNotificationSession();
     });
     _updateDocumentTitle();
   }
@@ -8104,7 +8131,7 @@ class TranyxAppState extends State<TranyxApp> {
       renterActiveBookings = [];
       propertyRenterActiveBookings = [];
       hostPendingRequests = [];
-      notifications = [];
+      _resetNotificationSession();
       chatMessages = [];
       currentChatId = '';
       showChat = false;
@@ -8142,7 +8169,7 @@ class TranyxAppState extends State<TranyxApp> {
       renterActiveBookings = [];
       propertyRenterActiveBookings = [];
       hostPendingRequests = [];
-      notifications = [];
+      _resetNotificationSession();
       chatMessages = [];
       currentChatId = '';
       showChat = false;
@@ -8209,7 +8236,7 @@ class TranyxAppState extends State<TranyxApp> {
       renterActiveBookings = [];
       propertyRenterActiveBookings = [];
       hostPendingRequests = [];
-      notifications = [];
+      _resetNotificationSession();
       chatMessages = [];
       currentChatId = '';
       showChat = false;
