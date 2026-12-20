@@ -16,6 +16,13 @@ import { expireStaleP2p } from './p2p_expire';
 import { issueNonce, walletLink, walletSignIn, walletStatus, type WalletAuthDeps } from './wallet_auth';
 import { uploadImage } from './image_upload';
 import { runGeminiAssist } from './gemini';
+import {
+  afterJobAction,
+  afterWithdrawal,
+  evaluateJobAuthenticityAssist,
+  runRiskSweep,
+  staffRisk as runStaffRisk,
+} from './risk';
 import { onKycSubmissionWritten, staffKyc as runStaffKyc, type ScreeningDeps } from './kyc_screening';
 import { subscribeWithBalance as runSubscribe } from './subscribe';
 import { bookingAction as runBookingAction, bookingPartyStatus as runBookingPartyStatus, bookingRequest as runBookingRequest, listingFee as runListingFee, rentalExtension as runRentalExtension } from './booking';
@@ -52,6 +59,8 @@ const ENFORCE_APP_CHECK = defineBoolean('ENFORCE_APP_CHECK', { default: false })
 const TREASURY_SECRET = defineSecret('SOLANA_TREASURY_SECRET_KEY');
 /** Service account JSON for tranyx-admin-portal. Used only to create the partner Auth user and users doc. */
 const ADMIN_PORTAL_SERVICE_ACCOUNT = defineSecret('ADMIN_PORTAL_SERVICE_ACCOUNT');
+/** Secret Manager: `firebase functions:secrets:set GEMINI_API_KEY` per project. The web bundle must not contain it. */
+const GEMINI_API_KEY = defineSecret('GEMINI_API_KEY');
 
 /** Test hooks: only honoured inside the local Functions emulator, never in a deployed function. */
 const isEmulator = () => process.env.FUNCTIONS_EMULATOR === 'true';
@@ -120,7 +129,9 @@ export const requestWithdrawal = onCall(
   { secrets: [TREASURY_SECRET], enforceAppCheck: ENFORCE_APP_CHECK, timeoutSeconds: 120, maxInstances: 10, memory: '256MiB' },
   async (req) => {
     try {
-      return await processWithdrawal(withdrawDeps(), req.auth ? { uid: req.auth.uid, token: req.auth.token } : undefined, req.data);
+      const result = await processWithdrawal(withdrawDeps(), req.auth ? { uid: req.auth.uid, token: req.auth.token } : undefined, req.data);
+      if (req.auth?.uid) await afterWithdrawal({ db: getFirestore(), now: () => Date.now() }, req.auth.uid);
+      return result;
     } catch (e) {
       if (e instanceof HttpsError) throw e;
       // Detail stays in Cloud Logging (URLs stripped: RPC urls may carry keys); the caller gets a generic error.
@@ -150,11 +161,21 @@ export const updateP2pWithdrawal = onCall(
 
 /** Settles in-flight transfers from on-chain truth (confirmed -> sent; failed/expired -> refund once). */
 export const reconcileWithdrawals = onSchedule(
-  { schedule: 'every 5 minutes', timeoutSeconds: 300, maxInstances: 1, secrets: [TREASURY_SECRET] },
+  { schedule: 'every 5 minutes', timeoutSeconds: 300, maxInstances: 1, secrets: [TREASURY_SECRET, GEMINI_API_KEY] },
   async () => {
     const res = await reconcileAll(withdrawDeps());
     const expired = await expireStaleP2p(withdrawDeps());
-    logger.info('reconcileWithdrawals', { ...res, ...expired });
+    let risk: Record<string, number> = {};
+    try {
+      risk = await runRiskSweep({
+        db: getFirestore(),
+        now: () => Date.now(),
+        gemini: { apiKey: GEMINI_API_KEY.value(), fetchFn: fetch },
+      });
+    } catch (e) {
+      logger.error('risk sweep failed', { detail: (e instanceof Error ? e.message : String(e)).replace(/https?:\/\/\S+/gi, '[url]').slice(0, 200) });
+    }
+    logger.info('reconcileWithdrawals', { ...res, ...expired, risk });
   },
 );
 
@@ -199,15 +220,15 @@ export const walletAuthStatus = onCall(walletOpts, (req) =>
   guard('walletAuthStatus', () => walletStatus(walletDeps(), req.auth?.uid)));
 
 // ── Image upload proxy (see image_upload.ts) ────────────────────────────────────────────────────
-/** Secret Manager: `firebase functions:secrets:set GEMINI_API_KEY` per project. The web bundle must not contain it. */
-const GEMINI_API_KEY = defineSecret('GEMINI_API_KEY');
-
 /** Signed-in web AI. The key is read from Secret Manager and is not returned to the client. */
 export const geminiAssist = onCall(
   { enforceAppCheck: ENFORCE_APP_CHECK, secrets: [GEMINI_API_KEY], timeoutSeconds: 30, maxInstances: 10, memory: '256MiB' },
   async (req) => {
     try {
-      return await runGeminiAssist(req.auth?.uid, req.data, { apiKey: GEMINI_API_KEY.value(), fetchFn: fetch });
+      const action = req.data && typeof req.data === 'object' ? String((req.data as { action?: unknown }).action ?? '') : '';
+      const gemini = { apiKey: GEMINI_API_KEY.value(), fetchFn: fetch };
+      if (action === 'evaluateJobAuthenticity') return await evaluateJobAuthenticityAssist(req.auth?.uid, req.data, gemini);
+      return await runGeminiAssist(req.auth?.uid, req.data, gemini);
     } catch (e) {
       if (e instanceof HttpsError) throw e;
       logger.error('geminiAssist failed', { detail: (e instanceof Error ? e.message : String(e)).replace(/https?:\/\/\S+/gi, '[url]').slice(0, 200) });
@@ -322,7 +343,43 @@ export const listingFee = onCall(moneyOpts, (req) => moneyGuard('listingFee', ()
 export const submitRentalRating = onCall(moneyOpts, (req) => moneyGuard('submitRentalRating', () => runSubmitRentalRating(moneyDeps(), caller(req), req.data)));
 
 /** Gig money: create | accept | complete | cancel | reclaim | delete | releaseHoldbacks. */
-export const jobAction = onCall(moneyOpts, (req) => moneyGuard('jobAction', () => runJobAction(moneyDeps(), caller(req), req.data)));
+export const jobAction = onCall(
+  { ...moneyOpts, secrets: [GEMINI_API_KEY] },
+  (req) => moneyGuard('jobAction', async () => {
+    const result = await runJobAction(moneyDeps(), caller(req), req.data) as Record<string, unknown>;
+    const action = req.data && typeof req.data === 'object' ? String((req.data as { action?: unknown }).action ?? '') : '';
+    if (req.auth?.uid) {
+      await afterJobAction({
+        db: getFirestore(),
+        now: () => Date.now(),
+        gemini: { apiKey: GEMINI_API_KEY.value(), fetchFn: fetch },
+      }, action, req.auth.uid, result);
+    }
+    return result;
+  }),
+);
+
+/**
+ * Staff risk desk: listAlerts | getAlert | resolveAlert.
+ * Reads Admin-only risk_alerts. Does not ban users, reject listings, or block withdrawals.
+ */
+export const staffRisk = onCall(
+  { enforceAppCheck: ENFORCE_APP_CHECK, timeoutSeconds: 30, maxInstances: 10, memory: '256MiB' },
+  async (req) => {
+    try {
+      return await runStaffRisk(
+        { db: getFirestore(), now: () => Date.now() },
+        req.auth?.uid,
+        req.auth?.token as Record<string, unknown> | undefined,
+        req.data,
+      );
+    } catch (e) {
+      if (e instanceof HttpsError) throw e;
+      logger.error('staffRisk failed', { detail: (e instanceof Error ? e.message : String(e)).replace(/https?:\/\/\S+/gi, '[url]').slice(0, 200) });
+      throw new HttpsError('internal', 'The risk request could not be processed.');
+    }
+  },
+);
 
 function adminPortalApp() {
   let raw = '';

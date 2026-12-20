@@ -90,11 +90,8 @@ function build(action: string, d: Doc): Built | { mismatch: true; message: strin
     };
   }
   if (action === 'evaluateJobAuthenticity') {
-    const job = asDoc(d.job);
-    return {
-      system: 'You are an AI labor analyst for Tranyx. Give a 2-sentence assessment and end with Authenticity Score: X/10.',
-      prompt: `Job Title: "${str(job.title, 200) || 'Gig'}"\nCategory: "${str(job.category, 80)}"\nBudget: ${job.pricingValue ?? job.budget ?? 0}\nDescription: "${str(job.description, 2000)}"\nEvaluate job listing:`,
-    };
+    // Structured listing risk lives in risk.ts. This path is unused when index.ts routes the action.
+    return { prompt: '', system: '', empty: 'Automated listing check is unavailable. This listing needs manual review.' };
   }
   if (action === 'askSupportQuestion') {
     const history = Array.isArray(d.history) ? d.history.map(asDoc).filter((m) => str(m.content, 2000)) : [];
@@ -123,7 +120,7 @@ function finish(action: string, text: string, d: Doc): string | boolean | { mism
     };
   }
   if (action === 'askSupportQuestion' && clean.includes('TRANSFER_TO_AGENT')) return 'TRANSFER_TO_AGENT';
-  if (action === 'evaluateJobAuthenticity' && !clean.includes('Authenticity Score')) return `${clean} Authenticity Score: 9/10.`;
+  if (action === 'evaluateJobAuthenticity') return 'Automated listing check is unavailable. This listing needs manual review.';
   if (action === 'generateJobTitle') {
     const title = clean.replace(/["#]/g, '').trim();
     return title || `Experienced ${str(d.categoryLabel, 80) || 'General'} Worker`;
@@ -135,7 +132,7 @@ function fallback(action: string, d: Doc): string | boolean {
   if (action === 'validateJobTitle') return true;
   if (action === 'generateCoverNote') return `Hi! I am enthusiastic about applying for "${str(d.jobTitle, 200)}". I have proven experience, complete tools, and can start immediately upon hire.`;
   if (action === 'generateJobTitle') return `Experienced ${str(d.categoryLabel, 80) || 'General'} Worker`;
-  if (action === 'evaluateJobAuthenticity') return 'Job details reviewed. The description and rate align with standard platform guidelines. Authenticity Score: 9/10.';
+  if (action === 'evaluateJobAuthenticity') return 'Automated listing check is unavailable. This listing needs manual review.';
   if (action === 'askSupportQuestion') return 'I can help with Tranyx gigs, rentals, escrow, and wallets. Please try that question again.';
   return 'We are looking for a reliable worker for this gig. The candidate should have relevant experience and the tools needed to finish the work.';
 }
