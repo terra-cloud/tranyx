@@ -1,5 +1,15 @@
 # Scratchpad — web redesign Batch A
 
+## 2026-12-20 Delete & Refund 403 and admin job Remove
+- Production job `jb872059a698da40749c80ad0a533af3b4` was read-only inspected. It is Completed. No production write or manual refund was made.
+- Live web Delete & Refund already calls `jobAction` delete. The handler first called `getDocument('jobs/$jobId')`. That GET of the public job succeeds, then `getDocument` reads `jobs/{id}/private/location`, which requires a signed-in reader. A 403 there aborted the click before the callable. Job list listeners swallow the same location error, so the posting still looked deletable.
+- Fix: `handleDeletePosting` uses `selectedJobData` for the creator/status checks and calls `jobAction` delete. Server still refunds price + employer fees once.
+- `jobAction` also treats `escrow.employerId` / `escrow.creatorId` as the employer when `jobs.creatorId` is empty, so a missing creator field is not a permission-denied.
+- Admin Portal Listings → Services → Remove (and the details Delete Listing button) used `jobs/{id}.delete()` from the browser. Rules allow staff to delete the job and do not refund `escrow/{id}`.
+- New `staffOps` action `adminDeleteJob`: admin/staff only, refunds held `amount + employerFees` once, marks escrow refunded, deletes the job. If the job is already gone and escrow is still held, it still refunds. Agents are denied. Self-payee is denied.
+- Firestore rules were not changed. Mobile was not changed. Admin UI lives in `terra-cloud/tranyx_admin_panel`.
+- Check: `cd functions && npm test` covering `money.spec.ts` delete refund and `staff_ops.spec.ts` `adminDeleteJob`. Admin: `dart run test/staff_ops_contract_test.dart`.
+
 ## 2026-12-20 Phase 2 operational risk engine
 - `evaluateJobAuthenticity` now returns a structured listing verdict. Gemini failure is `status: unavailable` and `recommendedAction: manual_review`. The canned `9/10` fallback is gone.
 - Job create screens the gig after `jobAction` commits. Vehicle and property listings are still client-created, so the existing 5-minute `reconcileWithdrawals` sweep screens recent rentals and properties. No new Firestore trigger.

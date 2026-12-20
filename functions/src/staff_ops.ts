@@ -18,7 +18,7 @@ import {
  *   - every action writes an Admin-SDK-only `staff_audit_log/{opId}` entry (who, what, amounts, before / after)
  */
 
-const ACTIONS = ['claimWithdrawal', 'releaseClaim', 'rejectWithdrawal', 'submitWithdrawalProof', 'createManualWithdrawal', 'approveDeposit', 'resolveDispute', 'adminCancelJob'] as const;
+const ACTIONS = ['claimWithdrawal', 'releaseClaim', 'rejectWithdrawal', 'submitWithdrawalProof', 'createManualWithdrawal', 'approveDeposit', 'resolveDispute', 'adminCancelJob', 'adminDeleteJob'] as const;
 type Action = (typeof ACTIONS)[number];
 type Doc = Record<string, any>;
 type Role = 'admin' | 'staff' | 'agent';
@@ -105,7 +105,7 @@ function actionTarget(action: Action, d: Doc): string {
   if (action === 'approveDeposit') return `deposit:${parseId(d.depositId, 'depositId')}`;
   if (action === 'resolveDispute') return `dispute:${parseId(d.disputeId, 'disputeId')}`;
   if (action === 'createManualWithdrawal') return `manual:${parseId(d.targetUserId, 'targetUserId')}`;
-  if (action === 'adminCancelJob') {
+  if (action === 'adminCancelJob' || action === 'adminDeleteJob') {
     const id = parseId(d.jobId, 'jobId');
     if (!ID_RE.test(id)) throw new HttpsError('invalid-argument', 'jobId is invalid.');
     return `job:${id}`;
@@ -449,6 +449,54 @@ export async function staffOps(deps: MoneyDeps, auth: CallerAuth | undefined, da
       if (employerId) notify(tx, db, employerId, now, 'Job Admin Cancelled', `Admin cancelled "${str(job.title, 80)}". Reason: ${reason}`, 'adm_can');
       if (workerId) notify(tx, db, workerId, now, 'Gig Cancelled by Admin', `Admin has cancelled job "${str(job.title, 80)}". Reason: ${reason}`, 'adm_can_w');
       return done({ ok: true, id, status: 'ADMIN_CANCELLED', refunded: refund }, { jobId: id, employerId, workerId, amount: refund, reason, balanceBefore: before, balanceAfter: after });
+    }
+
+    // Admin listing Remove: refund a held gig escrow (price + employer fees) and then delete the job.
+    // A client jobs/{id} delete leaves escrow held and the employer unpaid.
+    if (action === 'adminDeleteJob') {
+      requireRole(role, ['admin', 'staff']);
+      const id = parseId(d.jobId, 'jobId');
+      const jobRef = db.doc(`jobs/${id}`);
+      const escRef = db.doc(`escrow/${id}`);
+      const [jobSnap, escSnap] = await Promise.all([tx.get(jobRef), tx.get(escRef)]);
+      const job = jobSnap.exists ? jobSnap.data() as Doc : undefined;
+      const esc = escSnap.exists ? escSnap.data() as Doc : undefined;
+      const employerId = str(esc?.employerId ?? esc?.creatorId ?? job?.creatorId, 128);
+      const workerId = str(job?.acceptedApplicantId ?? job?.nyxianId, 128);
+      assertNotPayee(uid, employerId);
+      if (!jobSnap.exists && !(esc && String(esc.status ?? '').toLowerCase() === 'held')) {
+        return done({ ok: true, id, alreadyDone: true, refunded: 0 }, { jobId: id, employerId, workerId });
+      }
+      const held = !!esc && String(esc.status ?? '').toLowerCase() === 'held';
+      const refund = held ? round2(numOf(esc!.amount) + numOf(esc!.employerFees)) : 0;
+      const w = new Wallet(tx, db);
+      let before = 0;
+      let after = 0;
+      if (refund > 0) {
+        if (!employerId) throw new HttpsError('failed-precondition', 'The gig has no employer on record.');
+        await w.load(employerId);
+        before = w.balance(employerId);
+        w.credit(employerId, refund);
+        after = w.balance(employerId);
+        w.flush();
+        ledger(tx, db, `refund_job_${id}`, employerId, now, {
+          type: 'refund', category: 'refund', amount: refund, title: 'Job Escrow Refund (Admin Remove)', status: 'Completed',
+          desc: `Escrow refund via admin listing removal for job "${str(job?.title, 80)}"`, method: 'Tranyx Escrow', originRail: 'internal_balance', jobId: id,
+        });
+      }
+      if (escSnap.exists && held) {
+        tx.set(escRef, { status: 'refunded', refundAmount: refund, refundedAt: now, refundedTo: employerId, updatedAt: now }, { merge: true });
+      }
+      if (jobSnap.exists) tx.delete(jobRef);
+      tx.set(db.collection('job_cancellation_logs').doc(), {
+        jobId: id, adminUid: uid, cancelledBy: uid, role, action: 'ADMIN_DELETE_JOB', status: 'DELETED',
+        reason: str(d.reason, 500) || 'Removed from Admin Portal listings', previousStatus: job?.status ?? 'Unknown',
+        acceptedApplicantId: workerId || null, timestamp: now,
+      });
+      if (employerId && refund > 0) {
+        notify(tx, db, employerId, now, 'Job Removed by Admin', `Admin removed "${str(job?.title, 80) || id}". ₱${refund.toFixed(2)} escrow was returned to your wallet.`, 'adm_del');
+      }
+      return done({ ok: true, id, deleted: true, refunded: refund }, { jobId: id, employerId, workerId, amount: refund, balanceBefore: before, balanceAfter: after });
     }
 
     // ── dispute arbitration (admin / staff only) ────────────────────────────────────────────

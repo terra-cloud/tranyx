@@ -328,6 +328,30 @@ describe('web staff money contracts', () => {
     expect(await bal('emp')).toBe(0);
     expect((await db.doc('jobs/j0').get()).get('status')).toBe('ADMIN_CANCELLED');
   });
+
+  it('adminDeleteJob refunds held escrow plus employer fees, then removes the job, once', async () => {
+    await db.doc('users/adm').set({ tyxBalance: 0, name: 'adm' });
+    await db.doc('jobs/jdel').set({ creatorId: 'emp', status: 'Open', title: 'Stuck gig' });
+    await db.doc('escrow/jdel').set({ status: 'held', amount: 220, employerFees: 22, employerId: 'emp' });
+    const r = await op(admin, { action: 'adminDeleteJob', jobId: 'jdel' });
+    expect(r.refunded).toBe(242);
+    expect(await bal('emp')).toBe(242);
+    expect((await db.doc('jobs/jdel').get()).exists).toBe(false);
+    expect((await db.doc('escrow/jdel').get()).data()).toMatchObject({ status: 'refunded', refundAmount: 242 });
+    expect((await db.doc('transactions/refund_job_jdel').get()).get('amount')).toBe(242);
+    const again = await op(admin, { action: 'adminDeleteJob', jobId: 'jdel' });
+    expect(again.alreadyDone).toBe(true);
+    expect(await bal('emp')).toBe(242);
+    expect((await err(op(agent, { action: 'adminDeleteJob', jobId: 'jdel' })))?.code).toBe('permission-denied');
+  });
+
+  it('adminDeleteJob still refunds a held escrow after the job doc was already deleted', async () => {
+    await db.doc('escrow/jorph').set({ status: 'held', amount: 200, employerFees: 20, employerId: 'emp' });
+    const r = await op(admin, { action: 'adminDeleteJob', jobId: 'jorph' });
+    expect(r.refunded).toBe(220);
+    expect(await bal('emp')).toBe(220);
+    expect((await db.doc('escrow/jorph').get()).get('status')).toBe('refunded');
+  });
 });
 
 describe('submitWithdrawalProof', () => {

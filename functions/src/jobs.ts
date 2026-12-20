@@ -180,7 +180,7 @@ export async function jobAction(deps: MoneyDeps, auth: CallerAuth | undefined, d
     const job = jobSnap.data() as Doc;
     const esc = (escSnap.exists ? escSnap.data() : null) as Doc | null;
     const status = String(job.status ?? '').toLowerCase();
-    const employerId = str(job.creatorId, 128);
+    const employerId = str(job.creatorId, 128) || str(esc?.employerId ?? esc?.creatorId, 128);
     const workerId = str(job.acceptedApplicantId ?? job.nyxianId, 128);
     const escHeld = !!esc && String(esc.status).toLowerCase() === 'held';
 

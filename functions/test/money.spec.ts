@@ -704,7 +704,10 @@ describe('jobs', () => {
     const open = await create();
     const del = await jobAction(deps(), as('employer'), { idempotencyKey: key(), action: 'delete', jobId: open.jobId });
     expect(del.refund).toBe(1100);
+    expect(await bal('employer')).toBe(5000);
     expect((await db.doc(`jobs/${open.jobId}`).get()).exists).toBe(false);
+    expect((await db.doc(`escrow/${open.jobId}`).get()).exists).toBe(false);
+    expect((await db.doc(`transactions/refund_job_${open.jobId}`).get()).get('amount')).toBe(1100);
     const busy = await hired();
     expect((await err(jobAction(deps(), as('employer'), { idempotencyKey: key(), action: 'delete', jobId: busy })))?.code).toBe('failed-precondition');
   });
