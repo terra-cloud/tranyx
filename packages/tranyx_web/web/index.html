@@ -1940,6 +1940,13 @@
       }).catch(_ => {});
     };
 
+    // Rules allow lastActivityAt only for the job creator or the accepted worker.
+    function touchJobLastActivity(db, jobId, job, senderId) {
+      if (!jobId || !job) return;
+      if (senderId !== job.creatorId && senderId !== job.acceptedApplicantId) return;
+      db.collection('jobs').doc(jobId).set({ lastActivityAt: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true }).catch(function () {});
+    }
+
     window.sendChatMessage = function (chatId, msgObj) {
       if (!firebase.apps.length) return 'firebase_not_init';
       const senderId = msgObj.senderId;
@@ -2035,7 +2042,7 @@
               const recipientId = (senderId === creatorId) ? applicantId : creatorId;
               const notificationText = photoUrl ? 'Sent a photo' : text;
               createChatNotification(db, recipientId, senderName, notificationText, chatId);
-              db.collection('jobs').doc(jobId).set({ lastActivityAt: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true }).catch(function () {});
+              touchJobLastActivity(db, jobId, job, senderId);
             }
           });
         }
@@ -2057,7 +2064,7 @@
             const recipientId = (senderId === creatorId) ? applicantId : creatorId;
             const notificationText = photoUrl ? 'Sent a photo' : text;
             createChatNotification(db, recipientId, senderName, notificationText, chatId);
-            db.collection('jobs').doc(chatId).set({ lastActivityAt: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true }).catch(function () {});
+            touchJobLastActivity(db, chatId, job, senderId);
           }
         });
       }
