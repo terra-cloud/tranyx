@@ -22,4 +22,19 @@ void main() {
     expect(body.contains("'updatedAt':"), isTrue);
     expect(body.contains('...jobDoc'), isFalse);
   });
+
+  test('handleConfirmRating patches only the rated flag', () {
+    final src = File('lib/client/tranyx_app.dart').readAsStringSync();
+    final start = src.indexOf('Future<void> handleConfirmRating(');
+    expect(start, greaterThan(-1));
+    final end = src.indexOf('void handleSkipRating(', start);
+    expect(end, greaterThan(start));
+    final body = src.substring(start, end);
+
+    expect(body.contains("createOrUpdate('jobs/\$jobId'"), isFalse);
+    expect(body.contains("setDocument('jobs/\$jobId'"), isTrue);
+    expect(body.contains("'employerRated': true"), isTrue);
+    expect(body.contains("'nyxianRated': true"), isTrue);
+    expect(body.contains('...jobDoc'), isFalse);
+  });
 }

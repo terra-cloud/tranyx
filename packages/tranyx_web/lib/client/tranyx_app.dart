@@ -6412,13 +6412,15 @@ class TranyxAppState extends State<TranyxApp> {
           'comment': comment.length > 500 ? comment.substring(0, 500) : comment,
         });
 
-        // Only the rated flag. Rewriting the whole job changes fields rule 1c does not allow.
+        // Masked patch of the rated flag only. createOrUpdate PATCHes with no
+        // updateMask, so Firestore replaces the job with this one field and the
+        // jobs update rules deny the write (employer 1c / Nyxian 2).
         final jobDoc = await svc.getDocument('jobs/$jobId');
         if (jobDoc != null) {
           final isEmployer = jobDoc['creatorId'] == uid;
           final isNyxian = jobDoc['acceptedApplicantId'] == uid;
           if (isEmployer || isNyxian) {
-            await svc.createOrUpdate('jobs/$jobId', {
+            await svc.setDocument('jobs/$jobId', {
               if (isEmployer) 'employerRated': true,
               if (isNyxian) 'nyxianRated': true,
             });

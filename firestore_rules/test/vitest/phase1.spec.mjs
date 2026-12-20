@@ -2,7 +2,7 @@
 // Each models a real client write/read that the tightened rules must keep working; file:line points at the caller.
 import { describe, it } from 'vitest';
 import { assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
-import { doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
+import { doc, getDoc, setDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
 import { setupEnv, seed, user, adminClaim, userProfile, job, withdrawal } from './helpers.mjs';
 
 setupEnv();
@@ -126,6 +126,24 @@ describe('P1-JOB: split jobs update rule keeps every action', () => {
   it('P1-JOB-1c [MUST-ALLOW] employer rates a completed job', async () => {
     await prep(hired({ status: 'Completed' }));
     await assertSucceeds(updateDoc(doc(user('poster'), 'jobs/j1'), { employerRated: true }));
+  });
+  it('P1-JOB-1c-nyx [MUST-ALLOW] assigned Nyxian rates a completed job', async () => {
+    await prep(hired({ status: 'Completed' }));
+    await assertSucceeds(updateDoc(doc(user('worker'), 'jobs/j1'), { nyxianRated: true }));
+  });
+  it('P1-JOB-1c-overwrite [HIGH] unmasked job replace that drops other fields is denied', async () => {
+    await prep(hired({ status: 'Completed' }));
+    await assertFails(setDoc(doc(user('poster'), 'jobs/j1'), { employerRated: true }));
+    await assertFails(setDoc(doc(user('worker'), 'jobs/j1'), { nyxianRated: true }));
+  });
+  it('P1-JOB-1c-rating [MUST-ALLOW] both parties create ratings/{jobId}_{raterId}', async () => {
+    await prep(hired({ status: 'Completed' }));
+    await assertSucceeds(setDoc(doc(user('poster'), 'ratings/j1_poster'), {
+      jobId: 'j1', raterId: 'poster', rateeId: 'worker', rating: 5, comment: 'Great work', createdAt: serverTimestamp(),
+    }));
+    await assertSucceeds(setDoc(doc(user('worker'), 'ratings/j1_worker'), {
+      jobId: 'j1', raterId: 'worker', rateeId: 'poster', rating: 5, comment: 'Clear brief', createdAt: serverTimestamp(),
+    }));
   });
   it('P1-JOB-1d [MUST-ALLOW] employer marks a stalled job Abandoned', async () => {
     await prep(hired({ status: 'In Progress' }));
