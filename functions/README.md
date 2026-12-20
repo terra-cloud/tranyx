@@ -92,7 +92,8 @@ or Firestore.
 | Function | Trigger | Purpose |
 |---|---|---|
 | `requestWithdrawal` | callable (v2, App Check enforced) | Solana (SOL/USDT) and P2P (GCash/Maya) withdrawals |
-| `reconcileWithdrawals` | scheduler, every 5 min | settles in-flight transfers from on-chain truth |
+| `reconcileWithdrawals` | scheduler, every 5 min | settles in-flight transfers from on-chain truth, then runs the operational risk sweep |
+| `staffRisk` | callable | staff/admin list, read, and resolve `risk_alerts` |
 
 ## How a withdrawal works
 
@@ -177,6 +178,22 @@ The key was compiled into every client build, so treat it as public. Locations, 
 Rotation: generate a new keypair, `firebase functions:secrets:set SOLANA_TREASURY_SECRET_KEY --project <id>`, fund it, update
 `SOLANA_PUBLIC_KEY`/`TREASURY_PUBLIC_KEY` (deposits) and `system_config/treasury`, sweep the old wallet to the new one, delete the
 GitHub secrets, retire the old wallet. Nothing here ever prints or reads the key.
+
+## Operational risk (`staffRisk`)
+
+Scored alerts are written by the server to Admin-only `risk_alerts` (and withdrawal signals also to `withdrawal_alerts`). Clients cannot read those collections. The 5-minute `reconcileWithdrawals` job runs the sweep. `jobAction` create screens the new gig. Rental and property listings are screened on that same sweep because hosts still create them with a client write. Alerts never ban a user, reject a listing, or block a withdrawal.
+
+`staffRisk` is admin or staff claims only. Agents are denied.
+
+Request `{ action, ... }`:
+
+- `listAlerts`: optional `status` (`open` default, `resolved`, or `all`), optional `type`, optional `limit` (1–100, default 50). Response `{ alerts: Alert[] }`.
+- `getAlert`: `{ alertId }`. Response `{ alert }`. Missing id is `not-found`.
+- `resolveAlert`: `{ alertId, note? }`. Marks the alert resolved. Response `{ ok: true, alertId, status: 'resolved' }`.
+
+Each alert includes `id`, `type`, `score` (0–100), `level` (`low`|`medium`|`high`), `status`, `subjectType`, `subjectId`, optional `uid`, `signals`, `summary`, `evidence`, `createdAt`, `updatedAt`, `lastSeenAt`, `occurrenceCount`. A repeat of the same type, subject, and time window updates the existing doc instead of writing a second alert.
+
+`evaluateJobAuthenticity` now returns `{ text, status, riskScore, riskLevel, flags, summary, recommendedAction }`. `status` is `completed` or `unavailable`. A Gemini failure is `unavailable` / `manual_review`, never a canned `9/10`.
 
 ## Tests
 

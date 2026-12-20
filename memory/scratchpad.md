@@ -1,5 +1,16 @@
 # Scratchpad — web redesign Batch A
 
+## 2026-12-20 Phase 2 operational risk engine
+- `evaluateJobAuthenticity` now returns a structured listing verdict. Gemini failure is `status: unavailable` and `recommendedAction: manual_review`. The canned `9/10` fallback is gone.
+- Job create screens the gig after `jobAction` commits. Vehicle and property listings are still client-created, so the existing 5-minute `reconcileWithdrawals` sweep screens recent rentals and properties. No new Firestore trigger.
+- Sweep signals: rapid withdrawals, structured/near-cap/split withdrawals, P2P agent claim bursts and repeat agent-user pairs, cancellation spikes, abandonment/reclaim spikes, report bursts, dispute bursts.
+- Alerts go to Admin-only `risk_alerts`. Withdrawal signals also merge into `withdrawal_alerts`. Listing hashes live in `risk_state`. Duplicate type+subject+window updates `occurrenceCount`.
+- `staffRisk` actions: `listAlerts`, `getAlert`, `resolveAlert`. Admin or staff claims only. Resolving an alert does not ban, reject, or refund.
+- Firestore rules were not edited. Default deny keeps the new collections server-only. Privacy test PRV-09c covers that.
+- Admin panel is in `terra-cloud/tranyx_admin_panel` and was not changed. Companion PR should call `staffRisk`.
+- Mobile and shared `ai_service.dart` were not changed. Web still displays `text` from `evaluateJobAuthenticity`.
+- New files `functions/src/risk.ts` and `functions/test/risk.spec.ts` were required to keep the engine and its tests together.
+
 ## 2026-12-19 Nyxian job acknowledgment 403
 - ACKNOWLEDGE & START JOB on web called `acknowledgeJob` in `packages/tranyx_web/lib/services/firebase_service.dart`, which spread the fetched job into `createOrUpdate('jobs/$jobId', ...)`.
 - `getDocument` merges `jobs/{id}/private/location` onto the job. `_splitListingWrite` strips those keys again, then `createOrUpdate` PATCHes with no updateMask. `_toFirestoreFields` omits nulls, so stored nulls such as `jobDate` and `imageUrls` are deleted.
