@@ -68,6 +68,19 @@ describe('PRV: users/{id} private fields (Firestore has no field-level read; who
     await assertFails(setDoc(doc(user('victim'), 'kyc_screenings/victim'), { uid: 'victim', status: 'completed' }));
     await assertFails(setDoc(doc(adminClaim(), 'kyc_screenings/victim'), { uid: 'victim', status: 'completed' }));
   });
+  it('PRV-09c [HIGH] clients cannot read or write server-only risk_alerts or risk_state', async () => {
+    await seed({
+      'risk_alerts/a1': { id: 'a1', type: 'rapid_withdrawals', score: 70, status: 'open' },
+      'risk_state/listing_job_j1': { listingId: 'j1', status: 'completed', riskScore: 12 },
+      'withdrawal_alerts/a1': { type: 'rapid_withdrawals', resolved: false },
+    });
+    for (const path of ['risk_alerts/a1', 'risk_state/listing_job_j1', 'withdrawal_alerts/a1']) {
+      await assertFails(getDoc(doc(user('u1'), path)));
+      await assertFails(getDoc(doc(adminClaim(), path)));
+      await assertFails(setDoc(doc(user('u1'), path), { status: 'resolved' }));
+      await assertFails(setDoc(doc(adminClaim(), path), { status: 'resolved' }));
+    }
+  });
 });
 
 describe('PRV: public profile projection', () => {

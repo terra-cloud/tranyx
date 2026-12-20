@@ -37,6 +37,15 @@ describe('geminiAssist', () => {
     expect(JSON.stringify(result)).not.toContain('DUMMY_GEMINI_KEY');
   });
 
+  it('does not invent a passing authenticity score on the legacy assist path', async () => {
+    const result = await runGeminiAssist('u1', { action: 'evaluateJobAuthenticity', job: { title: 'Fix sink' } }, {
+      apiKey: 'DUMMY_GEMINI_KEY',
+      fetchFn: (async () => new Response('{}', { status: 500 })) as typeof fetch,
+    });
+    expect(String(result.text)).toMatch(/unavailable/i);
+    expect(String(result.text)).not.toContain('9/10');
+  });
+
   it('sends multimodal inlineData through the same REST helper', async () => {
     let body: any;
     await generateGeminiContent({
