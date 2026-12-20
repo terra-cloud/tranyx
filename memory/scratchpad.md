@@ -1,5 +1,12 @@
 # Scratchpad — web redesign Batch A
 
+## 2026-12-20 Chat lastActivityAt 403
+- Production QA on the Service (Job) escrow and counter-offer flow (`jb872059a698da40749c80ad0a533af3b4`) saw a background 403 PATCH on `lastActivityAt`. Chat messages themselves delivered.
+- Web job chats use scoped ids `job_<jobId>_<applicantUid>`. `_touchJobActivity` in `tranyx_app.dart` skipped only `rental_` / `property_`, then REST-PATCHed `jobs/<chatId>`. That document does not exist, so the PATCH is a create. Jobs create requires `creatorId == auth.uid`, so Firestore returns 403. The error was swallowed.
+- `index.html` already wrote `jobs/<jobId>`, but it did so for every job-chat sender. Jobs update rules allow `lastActivityAt` only for the creator or `acceptedApplicantId`. During counter-offer the applicant is not the accepted worker, so that merge also 403s.
+- Fix: resolve the job id from the chat id, write `lastActivityAt` only when the sender is the creator or accepted worker, and keep the masked `setDocument` of that one field. Applicants still chat. After hire, both parties still update `lastActivityAt`. Rules were not loosened. Mobile does not write this field.
+- Check: `dart test test/job_selection_guards_test.dart` in `packages/tranyx_web`.
+
 ## 2026-12-20 Phase 2 operational risk engine
 - `evaluateJobAuthenticity` now returns a structured listing verdict. Gemini failure is `status: unavailable` and `recommendedAction: manual_review`. The canned `9/10` fallback is gone.
 - Job create screens the gig after `jobAction` commits. Vehicle and property listings are still client-created, so the existing 5-minute `reconcileWithdrawals` sweep screens recent rentals and properties. No new Firestore trigger.

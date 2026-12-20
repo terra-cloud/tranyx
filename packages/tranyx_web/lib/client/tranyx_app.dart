@@ -5625,13 +5625,24 @@ class TranyxAppState extends State<TranyxApp> {
   }
 
   void _touchJobActivity(String chatId) {
-    if (chatId.isEmpty || chatId.startsWith('rental_') || chatId.startsWith('property_')) return;
+    // Scoped job chats are job_<jobId>_<applicantUid>. Writing jobs/<chatId> PATCHes a
+    // missing doc and Firestore denies the create. Rules also allow lastActivityAt only
+    // for the creator or the accepted worker, so applicants in a counter-offer chat skip it.
+    final jobId = jobIdFromChatId(chatId);
+    if (jobId == null || jobId.isEmpty) return;
     final token = SessionStorage.idToken;
-    if (token != null) {
-      FirestoreService(token, _handleTokenRefresh).setDocument('jobs/$chatId', {
-        'lastActivityAt': DateTime.now().millisecondsSinceEpoch,
-      }).catchError((_) {});
-    }
+    final uid = SessionStorage.uid;
+    if (token == null || uid == null || uid.isEmpty) return;
+    unawaited(() async {
+      try {
+        final svc = FirestoreService(token, _handleTokenRefresh);
+        final job = await svc.getDocument('jobs/$jobId');
+        if (!canTouchJobLastActivity(job, uid)) return;
+        await svc.setDocument('jobs/$jobId', {
+          'lastActivityAt': DateTime.now().millisecondsSinceEpoch,
+        });
+      } catch (_) {}
+    }());
   }
 
   Future<void> sendChatPhoto(dynamic event) async {
